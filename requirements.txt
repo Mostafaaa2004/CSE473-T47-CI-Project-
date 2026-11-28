@@ -1,0 +1,12 @@
+# CSE473 Team T47 Dependencies
+# Note: Google Colab and Kaggle already pre-install all of these packages.
+# Install locally only if you want to run smoke tests on your own machine.
+
+# Dataset building, array compression, and image preprocessing
+numpy>=1.21.0
+Pillow>=9.0.0
+
+# Model training, pretrained ResNet-18 ceiling, and confusion-matrix plots
+torch>=2.0.0
+torchvision>=0.15.0
+matplotlib>=3.5.0
