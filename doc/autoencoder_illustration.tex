@@ -1,0 +1,410 @@
+\documentclass[10pt,letterpaper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{tgpagella}
+\usepackage{tgheros}
+\usepackage{lmodern}
+\usepackage[letterpaper, top=0.8in, bottom=0.8in, left=0.8in, right=0.8in, headheight=14pt]{geometry}
+
+\usepackage{amsmath, amssymb}
+\usepackage[table]{xcolor}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, calc, shapes.geometric}
+
+\definecolor{navy}{HTML}{1B365D}
+\definecolor{accentblue}{HTML}{2563EB}
+\definecolor{lightbluebg}{HTML}{EFF6FF}
+\definecolor{greenaccent}{HTML}{15803D}
+\definecolor{lightgreenbg}{HTML}{F0FDF4}
+\definecolor{amberaccent}{HTML}{B45309}
+\definecolor{lightamberbg}{HTML}{FFFBEB}
+\definecolor{purpleaccent}{HTML}{7C3AED}
+\definecolor{lightpurplebg}{HTML}{F5F3FF}
+\definecolor{redaccent}{HTML}{B91C1C}
+\definecolor{lightredbg}{HTML}{FEF2F2}
+\definecolor{cardbg}{HTML}{F8FAFC}
+\definecolor{codebg}{HTML}{F1F5F9}
+\definecolor{bordergray}{HTML}{CBD5E1}
+\definecolor{mutedtext}{HTML}{475569}
+
+\usepackage[colorlinks=true, linkcolor=navy, urlcolor=accentblue]{hyperref}
+
+\linespread{1.13}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\setlist[itemize]{leftmargin=1.4em, itemsep=2.5pt, topsep=3pt, parsep=0pt}
+\setlist[enumerate]{leftmargin=1.5em, itemsep=2.5pt, topsep=3pt, parsep=0pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[R]{\sffamily\footnotesize\color{mutedtext}CSE473 Team T47 \textbullet{} Part A Autoencoder Architecture Guide}
+\fancyfoot[C]{\sffamily\footnotesize\color{mutedtext}\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\fancypagestyle{plain}{%
+  \fancyhf{}
+  \fancyfoot[C]{\sffamily\footnotesize\color{mutedtext}\thepage}
+  \renewcommand{\headrulewidth}{0pt}
+  \renewcommand{\footrulewidth}{0pt}
+}
+
+\titleformat{\section}
+  {\normalfont\sffamily\Large\bfseries\color{navy}}
+  {\tcbox[on line, colback=navy, colframe=navy, arc=2.5pt, boxrule=0pt, boxsep=2pt, left=4.5pt, right=4.5pt, top=1.5pt, bottom=1.5pt, fontupper=\sffamily\bfseries\normalsize\color{white}]{\thesection}}
+  {0.6em}
+  {}
+  [\vspace{3pt}{\color{navy}\titlerule[1.2pt]}]
+
+\titlespacing*{\section}{0pt}{13pt}{6pt}
+
+\titleformat{\subsection}
+  {\normalfont\sffamily\large\bfseries\color{navy}}
+  {\thesubsection}
+  {0.55em}
+  {}
+
+\titlespacing*{\subsection}{0pt}{9pt}{4pt}
+
+\newcommand{\code}[1]{%
+  \tcbox[on line, arc=2pt, colback=codebg, colframe=bordergray, boxrule=0.3pt,
+         boxsep=1pt, left=2.5pt, right=2.5pt, top=0.5pt, bottom=0.5pt,
+         fontupper=\ttfamily\footnotesize\color{navy!90!black}]{#1}%
+}
+
+\newtcolorbox{bluebox}[1]{%
+  enhanced, breakable, colback=lightbluebg, colframe=accentblue!35!white,
+  borderline west={3pt}{0pt}{accentblue}, boxrule=0.5pt, arc=3pt,
+  left=10pt, right=10pt, top=7pt, bottom=7pt, fontupper=\small,
+  title={\sffamily\bfseries\footnotesize\color{accentblue}\MakeUppercase{#1}},
+  attach title to upper={\par\vspace{3pt}}, coltitle=accentblue
+}
+
+\newtcolorbox{greenbox}[1]{%
+  enhanced, breakable, colback=lightgreenbg, colframe=greenaccent!35!white,
+  borderline west={3pt}{0pt}{greenaccent}, boxrule=0.5pt, arc=3pt,
+  left=10pt, right=10pt, top=7pt, bottom=7pt, fontupper=\small,
+  title={\sffamily\bfseries\footnotesize\color{greenaccent}\MakeUppercase{#1}},
+  attach title to upper={\par\vspace{3pt}}, coltitle=greenaccent
+}
+
+\newtcolorbox{amberbox}[1]{%
+  enhanced, breakable, colback=lightamberbg, colframe=amberaccent!40!white,
+  borderline west={3pt}{0pt}{amberaccent}, boxrule=0.5pt, arc=3pt,
+  left=10pt, right=10pt, top=7pt, bottom=7pt, fontupper=\small,
+  title={\sffamily\bfseries\footnotesize\color{amberaccent}\MakeUppercase{#1}},
+  attach title to upper={\par\vspace{3pt}}, coltitle=amberaccent
+}
+
+\newtcolorbox{eqbox}{%
+  enhanced, colback=cardbg, colframe=bordergray, boxrule=0.6pt, arc=3pt,
+  left=10pt, right=10pt, top=4pt, bottom=4pt, before skip=5pt, after skip=5pt,
+  before upper={\setlength{\abovedisplayskip}{2pt}\setlength{\belowdisplayskip}{2pt}}
+}
+
+\newtcolorbox{figbox}{%
+  enhanced, colback=white, colframe=bordergray, boxrule=0.6pt, arc=4pt,
+  left=8pt, right=8pt, top=8pt, bottom=6pt, before skip=6pt, after skip=6pt
+}
+
+\captionsetup{
+  font={sf, footnotesize}, labelfont={bf, color=navy},
+  textfont={color=mutedtext}, justification=raggedright, singlelinecheck=false, skip=5pt
+}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+\thispagestyle{plain}
+
+%===============================================================================
+% TITLE BANNER
+%===============================================================================
+{\color{navy}\rule{\textwidth}{3pt}}
+\vspace{6pt}
+\begin{center}
+  {\sffamily\bfseries\footnotesize\color{accentblue} C S E 4 7 3 \quad C O M P U T A T I O N A L \quad I N T E L L I G E N C E \quad \textbullet \quad T E A M \quad T 4 7}\\[6pt]
+  {\huge\bfseries\color{black} Part A: Convolutional Autoencoder\\[3pt] Architecture \& Design Illustration}\\[8pt]
+  {\sffamily\large\color{mutedtext} Visual Guide to \texttt{src/models/autoencoder.py}: Hourglass Compression, Tensor Shapes, MSE Loss, the 4 Experimental Runs \& Part B Handoff}\\[6pt]
+  {\sffamily\footnotesize\color{mutedtext} Ain Shams University \;\textbullet\; 10-Class 64x64 RGB ImageNet Subset \;\textbullet\; Standard PyTorch Layers Only (No Pretrained Weights)}
+\end{center}
+\vspace{4pt}
+
+\begin{bluebox}{Executive Summary (In Plain Words)}
+An autoencoder learns to understand images \textbf{without any class labels}. It squeezes a 64x64 RGB photo (12,288 pixel numbers) through an \textbf{Encoder} funnel down into a compact summary vector $z$ (our starting setup uses 128 numbers --- roughly \textbf{96x compression}), and then tries to paint the photo back from $z$ using a mirror-image \textbf{Decoder}. Because $z$ cannot memorize all 12,288 pixels raw, the Encoder is forced to capture meaningful patterns such as fur, feathers, water, edges, and shapes --- which we later reuse for classification in \textbf{Part B}.
+\end{bluebox}
+
+%===============================================================================
+% SECTION 1: HOURGLASS ARCHITECTURE
+%===============================================================================
+\section{Big-Picture Intuition \& Hourglass Architecture}
+
+Figure~\ref{fig:hourglass} shows the complete forward pass implemented in \code{ConvAutoencoder} (\code{src/models/autoencoder.py}). Every input image starts as a \code{float32} tensor of shape $(3, 64, 64)$ with pixel intensities scaled into $[0.0, 1.0]$.
+
+\begin{figure}[H]
+\begin{figbox}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  imgbox/.style={rounded corners=3pt, draw=navy, fill=cardbg, line width=1pt, minimum width=1.65cm, minimum height=1.75cm, align=center, inner sep=3pt},
+  enc/.style={rounded corners=3pt, draw=accentblue, fill=lightbluebg, line width=0.8pt, align=center, inner sep=3pt},
+  lat/.style={rounded corners=4pt, draw=amberaccent, fill=lightamberbg, line width=1.2pt, minimum width=1.45cm, minimum height=1.1cm, align=center, inner sep=4pt},
+  dec/.style={rounded corners=3pt, draw=purpleaccent, fill=lightpurplebg, line width=0.8pt, align=center, inner sep=3pt},
+  lossbox/.style={rounded corners=3pt, draw=redaccent, fill=lightredbg, line width=0.9pt, minimum width=2.0cm, minimum height=0.85cm, align=center, inner sep=3pt},
+  arr/.style={-{Stealth[length=4.5pt]}, line width=1pt, color=navy}
+]
+  % Input
+  \node[imgbox] (inp) at (0,0) {\textbf{\color{navy}Input $x$}\\[2pt]$3 \times 64 \times 64$\\{\tiny\color{mutedtext}12,288 values}\\{\tiny\color{mutedtext}in $[0, 1]$}};
+
+  % Encoder blocks (shrinking height = hourglass funnel)
+  \node[enc, minimum width=1.1cm, minimum height=1.55cm] (e1) at (1.95,0) {\textbf{\color{accentblue}Enc 1}\\{\tiny Conv 3x3}\\{\tiny s=2, BN+ReLU}\\[2pt]$32 \times 32^2$};
+  \node[enc, minimum width=1.1cm, minimum height=1.35cm] (e2) at (3.45,0) {\textbf{\color{accentblue}Enc 2}\\{\tiny Conv 3x3}\\{\tiny s=2, BN+ReLU}\\[2pt]$64 \times 16^2$};
+  \node[enc, minimum width=1.1cm, minimum height=1.15cm] (e3) at (4.95,0) {\textbf{\color{accentblue}Enc 3}\\{\tiny Conv 3x3}\\{\tiny s=2, BN+ReLU}\\[2pt]$128 \times 8^2$};
+  \node[enc, minimum width=1.1cm, minimum height=0.98cm] (e4) at (6.45,0) {\textbf{\color{accentblue}Enc 4}\\{\tiny Conv 3x3}\\{\tiny s=2, BN+ReLU}\\[2pt]$256 \times 4^2$};
+
+  % Latent bottleneck
+  \node[lat] (z) at (8.75,0) {\textbf{\color{amberaccent}Latent $z$}\\[2pt]{\bfseries 128-D}\\{\tiny (96x smaller!)}};
+
+  % Decoder blocks (expanding height = mirror megaphone)
+  \node[dec, minimum width=1.1cm, minimum height=0.98cm] (d1) at (11.05,0) {\textbf{\color{purpleaccent}Dec 1}\\{\tiny ConvT 4x4}\\{\tiny s=2, BN+ReLU}\\[2pt]$128 \times 8^2$};
+  \node[dec, minimum width=1.1cm, minimum height=1.15cm] (d2) at (12.55,0) {\textbf{\color{purpleaccent}Dec 2}\\{\tiny ConvT 4x4}\\{\tiny s=2, BN+ReLU}\\[2pt]$64 \times 16^2$};
+  \node[dec, minimum width=1.1cm, minimum height=1.35cm] (d3) at (14.05,0) {\textbf{\color{purpleaccent}Dec 3}\\{\tiny ConvT 4x4}\\{\tiny s=2, BN+ReLU}\\[2pt]$32 \times 32^2$};
+  \node[dec, minimum width=1.1cm, minimum height=1.55cm] (d4) at (15.55,0) {\textbf{\color{purpleaccent}Dec 4}\\{\tiny ConvT 4x4}\\{\tiny s=2, Sigmoid}\\[2pt]$3 \times 64^2$};
+
+  % Rebuilt output
+  \node[imgbox] (out) at (17.5,0) {\textbf{\color{navy}Rebuilt $\hat{x}$}\\[2pt]$3 \times 64 \times 64$\\{\tiny\color{mutedtext}12,288 values}\\{\tiny\color{mutedtext}in $(0, 1)$}};
+
+  % Arrows
+  \draw[arr] (inp) -- (e1);
+  \draw[arr] (e1) -- (e2);
+  \draw[arr] (e2) -- (e3);
+  \draw[arr] (e3) -- (e4);
+  \draw[arr] (e4) -- node[above=2pt, font=\sffamily\tiny, color=mutedtext] {Flat+FC} (z);
+  \draw[arr] (z) -- node[above=2pt, font=\sffamily\tiny, color=mutedtext] {FC+Unflat} (d1);
+  \draw[arr] (d1) -- (d2);
+  \draw[arr] (d2) -- (d3);
+  \draw[arr] (d3) -- (d4);
+  \draw[arr] (d4) -- (out);
+
+  % Section labels underneath
+  \draw[accentblue, line width=1.1pt] (1.35,-1.15) -- (7.05,-1.15);
+  \draw[accentblue, line width=1.1pt] (1.35,-1.05) -- (1.35,-1.25);
+  \draw[accentblue, line width=1.1pt] (7.05,-1.05) -- (7.05,-1.25);
+  \node[font=\sffamily\bfseries\tiny, color=accentblue] at (4.2,-1.35) {ConvEncoder (kept for Part B)};
+  \draw[purpleaccent, line width=1.1pt] (10.45,-1.15) -- (16.15,-1.15);
+  \draw[purpleaccent, line width=1.1pt] (10.45,-1.05) -- (10.45,-1.25);
+  \draw[purpleaccent, line width=1.1pt] (16.15,-1.05) -- (16.15,-1.25);
+  \node[font=\sffamily\bfseries\tiny, color=purpleaccent] at (13.3,-1.35) {ConvDecoder (discarded after Part A)};
+
+  % MSE loss comparison loop
+  \node[lossbox] (mse) at (8.75,-2.2) {\textbf{\color{redaccent}MSE Reconstruction Loss}\\[1pt]{\tiny $\frac{1}{N}\sum (\hat{x} - x)^2$}};
+  \draw[-{Stealth[length=4pt]}, redaccent, dashed, line width=0.9pt] (inp.south) |- (mse.west);
+  \draw[-{Stealth[length=4pt]}, redaccent, dashed, line width=0.9pt] (out.south) |- (mse.east);
+\end{tikzpicture}%
+}
+\captionof{figure}{Complete hourglass structure of \texttt{ConvAutoencoder}. Spatial resolution shrinks $64 \to 32 \to 16 \to 8 \to 4$ across the Encoder into the 128-D latent vector $z$, then mirrors $4 \to 8 \to 16 \to 32 \to 64$ across the Decoder.}
+\label{fig:hourglass}
+\end{figbox}
+\end{figure}
+
+%===============================================================================
+% SECTION 2: LAYER SHAPES & PARAMETER COUNTS
+%===============================================================================
+\section{Layer-by-Layer Tensor Shapes \& Exact Parameter Counts}
+
+Table~\ref{tab:layers} lists every single layer in \code{ConvEncoder} and \code{ConvDecoder} for our starting setup (\code{latent\_dim = 128}), including exact output tensor shapes and trainable parameter counts.
+
+\begin{table}[H]
+\centering
+\sffamily\footnotesize
+\renewcommand{\arraystretch}{1.32}
+\setlength{\extrarowheight}{1.5pt}
+\arrayrulecolor{bordergray}
+\begin{tabularx}{\textwidth}{|L{1.85cm}|Y|L{2.55cm}|L{2.35cm}|R{2.05cm}|}
+\hline
+\rowcolor{navy}
+\textbf{\color{white}Module} & \textbf{\color{white}PyTorch Layer(s)} & \textbf{\color{white}Kernel / Stride / Pad} & \textbf{\color{white}Output $(C, H, W)$} & \textbf{\color{white}Parameters} \\
+\hline
+\textbf{Input} & Raw normalized tensor $x$ & --- & $(3, 64, 64)$ & 0 \\
+\hline
+\textbf{Encoder 1} & \code{Conv2d(3, 32)} + \code{BN} + \code{ReLU} & $k=3, s=2, p=1$ & $(32, 32, 32)$ & 928 \\
+\hline
+\textbf{Encoder 2} & \code{Conv2d(32, 64)} + \code{BN} + \code{ReLU} & $k=3, s=2, p=1$ & $(64, 16, 16)$ & 18,560 \\
+\hline
+\textbf{Encoder 3} & \code{Conv2d(64, 128)} + \code{BN} + \code{ReLU} & $k=3, s=2, p=1$ & $(128, 8, 8)$ & 73,984 \\
+\hline
+\textbf{Encoder 4} & \code{Conv2d(128, 256)} + \code{BN} + \code{ReLU} & $k=3, s=2, p=1$ & $(256, 4, 4)$ & 295,424 \\
+\hline
+\textbf{Bottleneck} & \code{Flatten} + \code{Linear(4096, 128)} & Dense ($4096 \to 128$) & $(128,)$ & 524,416 \\
+\hline
+\rowcolor{lightbluebg}
+\multicolumn{4}{|l|}{\textbf{\color{navy}ConvEncoder Total Parameters} (reused in Part B)} & \textbf{\color{navy}913,312} \\
+\hline
+\textbf{Unflatten} & \code{Linear(128, 4096)} + \code{ReLU} + \code{Unflatten} & Dense ($128 \to 4096$) & $(256, 4, 4)$ & 528,384 \\
+\hline
+\textbf{Decoder 1} & \code{ConvTranspose2d(256, 128)} + \code{BN} + \code{ReLU} & $k=4, s=2, p=1$ & $(128, 8, 8)$ & 524,544 \\
+\hline
+\textbf{Decoder 2} & \code{ConvTranspose2d(128, 64)} + \code{BN} + \code{ReLU} & $k=4, s=2, p=1$ & $(64, 16, 16)$ & 131,200 \\
+\hline
+\textbf{Decoder 3} & \code{ConvTranspose2d(64, 32)} + \code{BN} + \code{ReLU} & $k=4, s=2, p=1$ & $(32, 32, 32)$ & 32,832 \\
+\hline
+\textbf{Decoder 4} & \code{ConvTranspose2d(32, 3)} + \code{Sigmoid} & $k=4, s=2, p=1$ & $(3, 64, 64)$ & 1,539 \\
+\hline
+\rowcolor{lightpurplebg}
+\multicolumn{4}{|l|}{\textbf{\color{purpleaccent}ConvDecoder Total Parameters} (discarded after Part A)} & \textbf{\color{purpleaccent}1,218,499} \\
+\hline
+\rowcolor{cardbg}
+\multicolumn{4}{|l|}{\textbf{Full ConvAutoencoder Total Parameters} (\code{latent\_dim = 128})} & \textbf{2,131,811} \\
+\hline
+\end{tabularx}
+\caption{Exact tensor dimensions and parameter counts for \texttt{ConvAutoencoder(latent\_dim=128)}.}
+\label{tab:layers}
+\end{table}
+
+\begin{greenbox}{Why Each Engineering Choice Was Made}
+\begin{itemize}
+  \item \textbf{Why 4 halvings ($64 \to 32 \to 16 \to 8 \to 4$)?} Because $64 = 2^6$ divides cleanly down to a $4 \times 4$ feature grid, leaving $256 \times 4 \times 4 = 4,096$ values before the linear bottleneck instead of a giant dense layer on raw $64 \times 64$ pixels.
+  \item \textbf{Why \code{kernel\_size=4, stride=2, padding=1} in the Decoder?} In transposed convolutions, an odd kernel with stride 2 causes uneven filter overlap (visible checkerboard artifacts on rebuilt photos). Because $4$ is divisible by stride $2$, every output pixel receives equal overlap.
+  \item \textbf{Why \code{bias=False} before \code{BatchNorm2d}?} BatchNorm immediately subtracts the batch mean and adds its own learned shift $\beta$, which cancels out any conv bias --- removing it avoids wasted parameters.
+  \item \textbf{Why \code{Sigmoid} (never \code{ReLU}) on the final Decoder layer?} Input pixels live in $[0.0, 1.0]$. \code{Sigmoid} smoothly maps every predicted RGB value into $(0.0, 1.0)$ so $\hat{x}$ and $x$ live on the exact same scale.
+\end{itemize}
+\end{greenbox}
+
+%===============================================================================
+% SECTION 3: MSE LOSS
+%===============================================================================
+\section{MSE Reconstruction Error: Intuition \& Gaussian Justification}
+
+During training and validation, we measure reconstruction quality using \textbf{Mean Squared Error (MSE)} between the rebuilt image $\hat{x} = \mathrm{Decoder}(\mathrm{Encoder}(\tilde{x}))$ and the clean target image $x$:
+
+\begin{eqbox}
+\begin{equation}
+\mathcal{L}_{\text{MSE}}(x, \hat{x}) = \frac{1}{B \cdot C \cdot H \cdot W} \sum_{b=1}^{B} \sum_{c=1}^{3} \sum_{h=1}^{64} \sum_{w=1}^{64} \left(\hat{x}_{b,c,h,w} - x_{b,c,h,w}\right)^2
+\label{eq:mse}
+\end{equation}
+\end{eqbox}
+
+\textbf{Plain-English meaning:} We subtract the rebuilt pixel from the true pixel, \emph{square} the gap so positive and negative errors never cancel out (and large mistakes are penalized heavily), and average across every pixel in the batch. An MSE of $0.0$ means a pixel-perfect reconstruction.
+
+\textbf{Why MSE mathematically (Gaussian NLL connection):} If we model each true pixel $x_i$ as the network's prediction $\hat{x}_i$ plus independent zero-mean Gaussian noise, $x_i \sim \mathcal{N}(\hat{x}_i, \sigma^2)$, then maximizing the Gaussian log-likelihood is equivalent to minimizing the \textbf{negative log-likelihood}, which simplifies directly to minimizing $\sum_i (\hat{x}_i - x_i)^2$ (MSE) up to constants independent of network weights.
+
+%===============================================================================
+% SECTION 4: THE 4 RUNS & DENOISING
+%===============================================================================
+\section{The 4 Experimental Runs \& Denoising Autoencoder Mechanics}
+
+To find the best latent representation fairly, we keep the optimizer (\code{Adam}), learning rate ($10^{-3}$), batch size ($128$), and epoch count ($40$) \textbf{identical} across all 4 runs, changing only the bottleneck size or input corruption:
+
+\begin{figure}[H]
+\begin{figbox}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  blk/.style={rounded corners=3pt, draw=#1, fill=#1!10!white, line width=0.8pt, minimum height=0.8cm, align=center, inner sep=4pt},
+  arr/.style={-{Stealth[length=4.5pt]}, line width=0.9pt, color=navy}
+]
+  % Top row: Standard AE (Runs 1-3)
+  \node[font=\sffamily\bfseries\scriptsize, color=navy, anchor=west] at (0,2.2) {Runs 1--3: Standard Autoencoder ($d \in \{128, 32, 512\}$)};
+  \node[blk=navy] (c1) at (1.1,1.45) {Clean $x$};
+  \node[blk=accentblue] (e1) at (3.8,1.45) {Encoder $\to z$};
+  \node[blk=purpleaccent] (d1) at (6.7,1.45) {Decoder $\to \hat{x}$};
+  \node[blk=redaccent] (l1) at (10.3,1.45) {$\mathrm{MSE}(\hat{x},\; x_{\text{clean}})$};
+  \draw[arr] (c1) -- (e1);
+  \draw[arr] (e1) -- (d1);
+  \draw[arr] (d1) -- (l1);
+
+  % Bottom row: Denoising AE (Run 4)
+  \node[font=\sffamily\bfseries\scriptsize, color=greenaccent, anchor=west] at (0,0.45) {Run 4: Denoising Autoencoder ($d=128$, train noise $\sigma=0.15$)};
+  \node[blk=navy] (c2) at (1.1,-0.35) {Clean $x$};
+  \node[blk=amberaccent] (n2) at (3.6,-0.35) {Add Gaussian Noise\\[-1pt]{\tiny $\tilde{x}=\mathrm{clamp}(x+0.15\epsilon,0,1)$}};
+  \node[blk=accentblue] (e2) at (6.7,-0.35) {Encoder $\to z$};
+  \node[blk=purpleaccent] (d2) at (9.4,-0.35) {Decoder $\to \hat{x}$};
+  \node[blk=redaccent] (l2) at (12.4,-0.35) {$\mathrm{MSE}(\hat{x},\; x_{\text{clean}})$};
+  \draw[arr] (c2) -- (n2);
+  \draw[arr] (n2) -- (e2);
+  \draw[arr] (e2) -- (d2);
+  \draw[arr] (d2) -- (l2);
+  \draw[-{Stealth[length=4pt]}, greenaccent, dashed, line width=0.9pt] (c2.south) -- (1.1,-1.0) -| node[pos=0.25, below=1pt, font=\sffamily\tiny, color=greenaccent] {Target is ALWAYS clean $x$ (never noisy $\tilde{x}$); VAL always evaluates on clean input} (l2.south);
+\end{tikzpicture}%
+}
+\captionof{figure}{Comparison between Standard AE (Runs 1--3) and Denoising AE (Run 4). Noise is injected strictly into the training input; the reconstruction target and all VAL evaluations stay clean so VAL MSE is directly comparable across all 4 runs.}
+\label{fig:denoising}
+\end{figbox}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\sffamily\footnotesize
+\renewcommand{\arraystretch}{1.35}
+\setlength{\extrarowheight}{1.5pt}
+\arrayrulecolor{bordergray}
+\begin{tabularx}{\textwidth}{|L{1.3cm}|L{2.0cm}|L{2.0cm}|R{1.85cm}|R{1.85cm}|Y|}
+\hline
+\rowcolor{navy}
+\textbf{\color{white}Run} & \textbf{\color{white}Latent Dim} & \textbf{\color{white}Compression} & \textbf{\color{white}Encoder Params} & \textbf{\color{white}Total Params} & \textbf{\color{white}Purpose \& Expected Behavior} \\
+\hline
+\textbf{Run 1} & 128 (start) & 96x & 913,312 & 2,131,811 & Balanced baseline bottleneck; captures shapes and textures without memorizing raw pixels. \\
+\hline
+\textbf{Run 2} & 32 (smaller) & 384x & 520,000 & 1,345,283 & Extreme bottleneck; highest VAL MSE / blurrier edges, tests whether tight compression helps probes. \\
+\hline
+\textbf{Run 3} & 512 (bigger) & 24x & 2,486,560 & 5,277,923 & Wide bottleneck; lowest VAL MSE / sharpest images, higher risk of memorizing pixels instead of semantics. \\
+\hline
+\textbf{Run 4} & 128 + Noise ($\sigma=0.15$) & 96x & 913,312 & 2,131,811 & Denoising AE; ignores pixel static and focuses on structure; compared via clean VAL MSE against Runs 1--3. \\
+\hline
+\end{tabularx}
+\caption{The 4 required Part A autoencoder runs (all trained for 40 epochs with Adam, \texttt{lr=1e-3}, \texttt{batch\_size=128}). Each run logs clean VAL MSE, accumulated training time, peak GPU memory, and original-vs-rebuilt grids.}
+\label{tab:runs}
+\end{table}
+
+%===============================================================================
+% SECTION 5: HANDOFF TO PART B
+%===============================================================================
+\section{How Part A Connects to Part B (Downstream Classification)}
+
+Once all 4 runs complete, we pick the winning autoencoder based on \textbf{clean VAL MSE} (and inspect its reconstruction grids), discard \code{ConvDecoder}, and reuse \code{ConvEncoder} in two ways alongside our control models (Figure~\ref{fig:partb_handoff}):
+
+\begin{figure}[H]
+\begin{figbox}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\scriptsize,
+  box/.style={rounded corners=3pt, draw=#1, fill=#1!10!white, line width=0.85pt, align=left, inner sep=5pt, text width=5.9cm},
+  src/.style={rounded corners=3pt, draw=navy, fill=cardbg, line width=1pt, align=center, inner sep=5pt, text width=3.2cm},
+  arr/.style={-{Stealth[length=4.5pt]}, line width=0.95pt, color=navy}
+]
+  \node[src] (ae) at (0,0) {\textbf{\color{navy}Winning Part A}\\\textbf{\color{navy}ConvEncoder}\\[3pt]{\tiny Unsupervised weights}\\{\tiny trained on TRAIN pixels}};
+
+  \node[box=accentblue] (p1) at (6.4,1.45) {\textbf{\color{accentblue}1. Frozen Probes (Linear \& 1-Hidden-Layer MLP)}\\{\tiny Encoder weights \textbf{FROZEN}; encode un-augmented images once to disk, then train small probes on saved latent vectors $z$.}};
+  \node[box=greenaccent] (p2) at (6.4,0.0) {\textbf{\color{greenaccent}2. Fine-Tuned AE Classifier}\\{\tiny Load winning \texttt{ConvEncoder} weights (\textbf{UNLOCKED}) + attach 10-class head; train end-to-end on augmented images with cross-entropy.}};
+  \node[box=amberaccent] (p3) at (6.4,-1.55) {\textbf{\color{amberaccent}3. Controls: Random-Init Baseline \& ResNet-18 Ceiling}\\{\tiny Same encoder+head trained from random weights (proves AE value) + pretrained ResNet-18 evaluated as a ceiling on TEST only.}};
+
+  \draw[arr] (ae.east) -- (p1.west);
+  \draw[arr] (ae.east) -- (p2.west);
+  \draw[arr, dashed] (ae.east) -- (p3.west);
+\end{tikzpicture}%
+}
+\captionof{figure}{Part A to Part B handoff: the trained \texttt{ConvEncoder} feeds both frozen feature probes and end-to-end fine-tuning, while the random-init baseline tests the same architecture without Part A pretraining.}
+\label{fig:partb_handoff}
+\end{figbox}
+\end{figure}
+
+\begin{amberbox}{Key Implementation Reference}
+All layer definitions above live in \code{src/models/autoencoder.py}. You can verify parameter counts anytime in Colab with \code{count\_parameters(ConvAutoencoder(latent\_dim=128))} $\to$ \code{2,131,811}.
+\end{amberbox}
+
+\end{document}

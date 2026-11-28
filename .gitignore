@@ -1,0 +1,18 @@
+# Python bytecode cache
+__pycache__/
+*.py[cod]
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# Big dataset files live on shared Google Drive, NOT GitHub
+data/*.npz
+data/*.npy
+data/splits.json
+data/dataset_meta.json
+data/checksums.json
+
+# Model checkpoints, logs, and plots live on shared Google Drive
+results/*
+!results/.gitkeep
+!data/.gitkeep
