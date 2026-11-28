@@ -3,6 +3,16 @@
 Convolutional Autoencoder and Downstream Classification on a 10-class
 64x64 RGB subset of ImageNet-1k (PyTorch, Google Colab + Drive + GitHub).
 
+## Quick Links (GitHub, Drive & One-Click Colab)
+
+- **GitHub Repo (code):** https://github.com/Mostafaaa2004/CSE473-T47-CI-Project-
+- **Shared Google Drive (`data/` & `results/`):** https://drive.google.com/drive/folders/1jifb2dXVqpJI1cEsbHBz9zzgqOFl7ReM
+- **One-Click Google Colab Notebooks:**
+  1. Part A (Autoencoder, Teammate A): https://colab.research.google.com/github/Mostafaaa2004/CSE473-T47-CI-Project-/blob/main/notebooks/01_autoencoder.ipynb
+  2. Part B (Probes & Fine-Tuning, Teammate B): https://colab.research.google.com/github/Mostafaaa2004/CSE473-T47-CI-Project-/blob/main/notebooks/02_probes_and_finetune.ipynb
+  3. Part B (Baseline & ResNet-18, Teammate C): https://colab.research.google.com/github/Mostafaaa2004/CSE473-T47-CI-Project-/blob/main/notebooks/03_baseline_and_resnet18.ipynb
+  4. Final Report & Confusion Matrix: https://colab.research.google.com/github/Mostafaaa2004/CSE473-T47-CI-Project-/blob/main/notebooks/04_final_report.ipynb
+
 ## Folder Structure
 
 - `src/` - Reusable Python modules (tracked on GitHub).
@@ -32,7 +42,8 @@ python3 scripts/build_subset.py --smoke-test
 
 Kaggle dataset build (run once by one teammate, then upload `data/` to shared Drive):
 ```bash
-python3 scripts/build_subset.py --input-root /kaggle/input/imagenet-object-localization-challenge --output-dir ./data
+git clone https://github.com/Mostafaaa2004/CSE473-T47-CI-Project-.git /kaggle/working/ci_project
+python3 /kaggle/working/ci_project/scripts/build_subset.py --input-root /kaggle/input/imagenet-object-localization-challenge --output-dir /kaggle/working/data
 ```
 
 ## Checkpointing & Resuming Note
