@@ -4,7 +4,11 @@ from pathlib import Path
 
 import numpy as np
 
-from src.config import AUGMENTATION_CFG, BASE_TRAIN_SEED
+from src.utils.config import load_base_config
+
+_BASE_CFG = load_base_config()
+AUGMENTATION_CFG = dict(_BASE_CFG["augmentation"])
+BASE_TRAIN_SEED = int(_BASE_CFG["splits"]["base_train_seed"])
 
 # PyTorch and torchvision are available in Colab; allow non-torch helpers to run anywhere.
 try:
@@ -56,6 +60,7 @@ def build_train_augmentation():
         transforms.RandomCrop(
             AUGMENTATION_CFG["random_crop_size"],
             padding=AUGMENTATION_CFG["random_crop_padding"],
+            padding_mode=AUGMENTATION_CFG.get("random_crop_padding_mode", "reflect"),
         ),
         transforms.RandomHorizontalFlip(p=AUGMENTATION_CFG["random_horizontal_flip_p"]),
         transforms.ColorJitter(

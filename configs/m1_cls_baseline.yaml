@@ -1,0 +1,37 @@
+run_id: "m1_cls_baseline"
+task: "classifier"
+seed: 47
+
+model:
+  type: "encoder_classifier"
+  encoder_channels: [32, 64, 128, 256]
+  leaky_relu_slope: 0.2
+  head_type: "gap"
+  pretrained_ae_checkpoint: null
+  freeze_backbone: false
+
+loss:
+  type: "cross_entropy"
+
+optimizer:
+  type: "adamw"
+
+scheduler:
+  type: "none"
+
+train:
+  augment_train: true
+  run_10pct_repeats: true
+  is_ceiling_test_only: false
+  selection_metric: "val_macro_f1"
+  num_workers: 2
+
+trials:
+  - {trial_id: "base_t01", lr: 3.0e-3, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "base_t02", lr: 1.0e-3, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "base_t03", lr: 1.0e-3, backbone_lr_scale: 1.0, weight_decay: 1.0e-3, dropout: 0.3, batch_size: 128}
+  - {trial_id: "base_t04", lr: 5.0e-4, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "base_t05", lr: 5.0e-4, backbone_lr_scale: 1.0, weight_decay: 1.0e-3, dropout: 0.3, batch_size: 128}
+  - {trial_id: "base_t06", lr: 3.0e-4, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "base_t07", lr: 1.0e-3, backbone_lr_scale: 1.0, weight_decay: 1.0e-3, dropout: 0.4, batch_size: 64}
+  - {trial_id: "base_t08", lr: 3.0e-4, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.1, batch_size: 64}

@@ -3,10 +3,15 @@
 import numpy as np
 from PIL import Image, ImageOps
 
-from src.config import IMAGE_CHANNELS, IMAGE_SIZE
+from src.utils.config import load_base_config
+
+_BASE_CFG = load_base_config()
+IMAGE_SIZE = int(_BASE_CFG["dataset"]["image_size"])
+IMAGE_CHANNELS = int(_BASE_CFG["dataset"]["image_channels"])
 
 # Works on both Pillow 9.0 (laptop) and Pillow 10+ (Kaggle/Colab).
 BICUBIC = getattr(Image, "Resampling", Image).BICUBIC
+RESIZE_METHOD = "resize_shorter_side_to_64_then_center_crop_64x64"
 
 
 def preprocess_image(img_path, target_size=IMAGE_SIZE):

@@ -1,0 +1,16 @@
+sweep_id: "m1_ae_sweep"
+entrypoint: "src.cli.train_ae"
+
+runs:
+  - "configs/m1_ae_d128.yaml"
+  - "configs/m1_ae_d32.yaml"
+  - "configs/m1_ae_d512.yaml"
+  - "configs/m1_ae_d128_denoise.yaml"
+
+selection:
+  metric: "val_mse"
+  allowed_metrics:
+    - "val_mse"
+    - "val_probe_macro_f1"
+    - "manual_run_id"
+  manual_run_id: null

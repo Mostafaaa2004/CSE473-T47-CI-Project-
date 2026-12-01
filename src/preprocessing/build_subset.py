@@ -1,36 +1,17 @@
-# Core dataset builder: turns raw ImageNet folders into one <200 MB .npz + index files.
+"""Core dataset builder: turns raw ImageNet folders into one <200 MB .npz + index files."""
+
 import argparse
 import csv
-import shutil
 import hashlib
 import json
 import os
-import sys
+import shutil
 import tempfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-# Add project root to sys.path so 'from src...' works when running `python3 scripts/build_subset.py`.
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from src.config import (
-    CLASSES,
-    EXCLUDED_FILENAMES,
-    IMAGE_CHANNELS,
-    IMAGE_SIZE,
-    MAX_NPZ_SIZE_MB,
-    MAX_TRAIN_PER_CLASS,
-    NPZ_FILENAME,
-    RESIZE_METHOD,
-    SPLIT_SEED,
-    TEN_PERCENT_FRACTION,
-    VAL_FRACTION,
-    get_paths,
-)
 from src.preprocessing.imagenet_io import (
     collect_test_entries,
     collect_train_entries,
@@ -42,7 +23,20 @@ from src.preprocessing.splits import (
     make_stratified_train_val_split,
     verify_splits,
 )
-from src.preprocessing.transforms import preprocess_image
+from src.preprocessing.transforms import RESIZE_METHOD, preprocess_image
+from src.utils.config import get_classes, get_paths, load_base_config
+
+_BASE_CFG = load_base_config()
+CLASSES = get_classes(_BASE_CFG)
+EXCLUDED_FILENAMES = list(_BASE_CFG["dataset"]["excluded_filenames"])
+IMAGE_CHANNELS = int(_BASE_CFG["dataset"]["image_channels"])
+IMAGE_SIZE = int(_BASE_CFG["dataset"]["image_size"])
+MAX_NPZ_SIZE_MB = float(_BASE_CFG["dataset"]["max_npz_size_mb"])
+MAX_TRAIN_PER_CLASS = int(_BASE_CFG["dataset"]["max_train_per_class"])
+NPZ_FILENAME = str(_BASE_CFG["dataset"]["npz_filename"])
+SPLIT_SEED = int(_BASE_CFG["splits"]["split_seed"])
+TEN_PERCENT_FRACTION = float(_BASE_CFG["splits"]["ten_percent_fraction"])
+VAL_FRACTION = float(_BASE_CFG["splits"]["val_fraction"])
 
 
 def atomic_write(target_path, write_fn):
@@ -127,6 +121,7 @@ def build_subset(
 
     # 4. Save ONE compressed .npz file and verify it stays under 200 MB.
     npz_path = out_dir / NPZ_FILENAME
+
     def _save_npz(tmp_path):
         # Pass an open binary file handle so NumPy never appends an extra '.npz' suffix.
         with tmp_path.open("wb") as f:
@@ -139,6 +134,7 @@ def build_subset(
                 test_idx=test_idx,
                 train_10pct_idx=train_10pct_idx,
             )
+
     atomic_write(npz_path, _save_npz)
 
     size_mb = npz_path.stat().st_size / (1024.0 * 1024.0)
@@ -206,6 +202,8 @@ def _save_npy(tmp_path, arr):
     """Save a NumPy array through an open file handle (avoids auto '.npy' suffix)."""
     with tmp_path.open("wb") as f:
         np.save(f, arr)
+
+
 def run_smoke_test():
     """Test the full builder end-to-end on fake RGB, grayscale, and CMYK images."""
     print("[smoke_test] Building tiny fake ImageNet in a temp folder...")

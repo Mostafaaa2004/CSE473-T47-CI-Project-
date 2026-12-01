@@ -1,0 +1,6 @@
+sweep_id: "m1_baseline_and_resnet"
+entrypoint: "src.cli.train_cls"
+
+runs:
+  - "configs/m1_cls_baseline.yaml"
+  - "configs/m1_cls_resnet18.yaml"

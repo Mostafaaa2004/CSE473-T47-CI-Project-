@@ -1,0 +1,33 @@
+run_id: "m1_cls_resnet18"
+task: "classifier"
+seed: 47
+
+model:
+  type: "resnet18"
+  pretrained: true
+
+loss:
+  type: "cross_entropy"
+
+optimizer:
+  type: "adamw"
+
+scheduler:
+  type: "none"
+
+train:
+  augment_train: true
+  run_10pct_repeats: false
+  is_ceiling_test_only: true
+  selection_metric: "val_macro_f1"
+  num_workers: 2
+
+trials:
+  - {trial_id: "rn_t01", stem_mode: "standard", lr: 1.0e-3, backbone_lr_scale: 0.1, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "rn_t02", stem_mode: "standard", lr: 5.0e-4, backbone_lr_scale: 0.2, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "rn_t03", stem_mode: "standard", lr: 3.0e-4, backbone_lr_scale: 0.3, weight_decay: 1.0e-3, dropout: 0.3, batch_size: 128}
+  - {trial_id: "rn_t04", stem_mode: "standard", lr: 1.0e-4, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 64}
+  - {trial_id: "rn_t05", stem_mode: "small_64", lr: 1.0e-3, backbone_lr_scale: 0.2, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "rn_t06", stem_mode: "small_64", lr: 5.0e-4, backbone_lr_scale: 0.3, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 128}
+  - {trial_id: "rn_t07", stem_mode: "small_64", lr: 3.0e-4, backbone_lr_scale: 0.5, weight_decay: 1.0e-3, dropout: 0.3, batch_size: 128}
+  - {trial_id: "rn_t08", stem_mode: "small_64", lr: 3.0e-4, backbone_lr_scale: 1.0, weight_decay: 1.0e-4, dropout: 0.2, batch_size: 64}

@@ -3,7 +3,13 @@ import csv
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from src.config import CLASSES, EXCLUDED_FILENAMES, MAX_TRAIN_PER_CLASS, SYNSET_TO_LABEL
+from src.utils.config import get_classes, get_synset_maps, load_base_config
+
+_BASE_CFG = load_base_config()
+CLASSES = get_classes(_BASE_CFG)
+SYNSET_TO_LABEL, _, _ = get_synset_maps(_BASE_CFG)
+EXCLUDED_FILENAMES = list(_BASE_CFG["dataset"]["excluded_filenames"])
+MAX_TRAIN_PER_CLASS = int(_BASE_CFG["dataset"]["max_train_per_class"])
 # Only accept real image extensions (skip hidden OS files or stray text files).
 VALID_EXTS = {".jpg", ".jpeg", ".png"}
 

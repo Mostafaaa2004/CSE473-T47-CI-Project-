@@ -1,0 +1,7 @@
+sweep_id: "m1_probes_and_finetune"
+entrypoint: "src.cli.train_cls"
+
+runs:
+  - "configs/m1_probe_linear.yaml"
+  - "configs/m1_probe_mlp.yaml"
+  - "configs/m1_cls_finetune.yaml"
