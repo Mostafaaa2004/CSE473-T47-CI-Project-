@@ -1,12 +1,17 @@
 # CSE473 Team T47 Dependencies
-# Note: Google Colab and Kaggle already pre-install all of these packages.
-# Install locally only if you want to run smoke tests on your own machine.
+# Note: Google Colab and Kaggle already pre-install most of these packages.
+# Install locally only if you want to run unit tests / smoke checks on your own machine.
 
 # Dataset building, array compression, and image preprocessing
 numpy>=1.21.0
 Pillow>=9.0.0
 
-# Model training, pretrained ResNet-18 ceiling, and confusion-matrix plots
+# Configuration, latent space analysis, and testing
+PyYAML>=6.0
+scikit-learn>=1.2.0
+pytest>=7.0
+
+# Model training, pretrained ResNet-18 ceiling, and plots
 torch>=2.0.0
 torchvision>=0.15.0
 matplotlib>=3.5.0
