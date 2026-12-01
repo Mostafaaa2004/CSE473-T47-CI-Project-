@@ -1,0 +1,25 @@
+run_id: "m1_ae_d512"
+task: "ae"
+seed: 47
+
+model:
+  type: "conv_ae"
+  encoder_channels: [32, 64, 128, 256]
+  latent_dim: 512
+  leaky_relu_slope: 0.2
+
+loss:
+  type: "ae_mse"
+
+optimizer:
+  type: "adam"
+  lr: 1.0e-3
+
+scheduler:
+  type: "none"
+
+train:
+  epochs: 40
+  batch_size: 128
+  noise_std: 0.0
+  num_workers: 2

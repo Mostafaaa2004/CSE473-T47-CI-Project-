@@ -1,18 +1,25 @@
-# Python bytecode cache
+# VS Code settings
+.vscode/
+
+# Local virtual environments
+.venv/
+venv/
+
+# Python bytecode & test caches
 __pycache__/
 *.py[cod]
+.pytest_cache/
 
 # Jupyter checkpoints
 .ipynb_checkpoints/
 
-# Big dataset files live on shared Google Drive, NOT GitHub
+# Big dataset binaries live on shared Google Drive, NOT GitHub
 data/*.npz
 data/*.npy
-data/splits.json
-data/dataset_meta.json
-data/checksums.json
 
-# Model checkpoints, logs, and plots live on shared Google Drive
-results/*
-!results/.gitkeep
-!data/.gitkeep
+# Model weights / large binaries live on shared Google Drive, NOT GitHub
+*.pt
+*.pth
+results/**/last.pt
+results/**/best.pt
+results/**/winner_latents.npz

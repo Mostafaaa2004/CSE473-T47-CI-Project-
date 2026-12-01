@@ -1,36 +1,19 @@
-# Core dataset builder: turns raw ImageNet folders into one <200 MB .npz + index files.
+"""Core dataset builder: turns raw ImageNet folders into one <200 MB .npz + index files."""
+
+from __future__ import annotations
+
 import argparse
 import csv
-import shutil
 import hashlib
 import json
 import os
-import sys
+import shutil
 import tempfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-# Add project root to sys.path so 'from src...' works when running `python3 scripts/build_subset.py`.
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
-
-from src.config import (
-    CLASSES,
-    EXCLUDED_FILENAMES,
-    IMAGE_CHANNELS,
-    IMAGE_SIZE,
-    MAX_NPZ_SIZE_MB,
-    MAX_TRAIN_PER_CLASS,
-    NPZ_FILENAME,
-    RESIZE_METHOD,
-    SPLIT_SEED,
-    TEN_PERCENT_FRACTION,
-    VAL_FRACTION,
-    get_paths,
-)
 from src.preprocessing.imagenet_io import (
     collect_test_entries,
     collect_train_entries,
@@ -42,7 +25,24 @@ from src.preprocessing.splits import (
     make_stratified_train_val_split,
     verify_splits,
 )
-from src.preprocessing.transforms import preprocess_image
+from src.preprocessing.transforms import (
+    RESIZE_METHOD,
+    compute_train_channel_stats,
+    preprocess_image,
+)
+from src.utils.config import get_classes, get_paths, load_base_config
+
+_BASE_CFG = load_base_config()
+CLASSES = get_classes(_BASE_CFG)
+EXCLUDED_FILENAMES = list(_BASE_CFG["dataset"]["excluded_filenames"])
+IMAGE_CHANNELS = int(_BASE_CFG["dataset"]["image_channels"])
+IMAGE_SIZE = int(_BASE_CFG["dataset"]["image_size"])
+MAX_NPZ_SIZE_MB = float(_BASE_CFG["dataset"]["max_npz_size_mb"])
+MAX_TRAIN_PER_CLASS = int(_BASE_CFG["dataset"]["max_train_per_class"])
+NPZ_FILENAME = str(_BASE_CFG["dataset"]["npz_filename"])
+SPLIT_SEED = int(_BASE_CFG["splits"]["split_seed"])
+TEN_PERCENT_FRACTION = float(_BASE_CFG["splits"]["ten_percent_fraction"])
+VAL_FRACTION = float(_BASE_CFG["splits"]["val_fraction"])
 
 
 def atomic_write(target_path, write_fn):
@@ -56,7 +56,6 @@ def atomic_write(target_path, write_fn):
         write_fn(tmp_path)
         os.replace(str(tmp_path), str(target))
     finally:
-        # Clean up the temp file if writing failed before os.replace().
         if tmp_path.exists():
             tmp_path.unlink()
 
@@ -70,13 +69,34 @@ def sha256_file(path):
     return h.hexdigest()
 
 
+def _build_per_class_split_counts(labels, train_idx, val_idx, test_idx, train_10pct_idx):
+    """Build Table 1.1 per-class counts across TRAIN, VAL, TEST, and TRAIN 10%."""
+    counts = {}
+    for label, synset, name in CLASSES:
+        n_train = int(np.sum(labels[train_idx] == label))
+        n_val = int(np.sum(labels[val_idx] == label))
+        n_test = int(np.sum(labels[test_idx] == label))
+        n_10pct = int(np.sum(labels[train_10pct_idx] == label))
+        counts[str(label)] = {
+            "label": int(label),
+            "synset": synset,
+            "name": name,
+            "train": n_train,
+            "val": n_val,
+            "test": n_test,
+            "train_10pct": n_10pct,
+            "total": n_train + n_val + n_test,
+        }
+    return counts
+
+
 def build_subset(
     input_root,
     output_dir=None,
     val_gt_path=None,
     max_train_per_class=MAX_TRAIN_PER_CLASS,
 ):
-    """Build imagenet10_64x64.npz, split index files, metadata, and checksums."""
+    """Build imagenet10_64x64.npz, split index files, Table 1.1 metadata, and checksums."""
     paths = get_paths()
     out_dir = Path(output_dir).expanduser().resolve() if output_dir else paths["data_dir"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -93,27 +113,61 @@ def build_subset(
         val_dir, val_gt_map, excluded_filenames=EXCLUDED_FILENAMES
     )
 
-    n_train_pool = len(train_entries)
-    n_test = len(test_entries)
-    total = n_train_pool + n_test
-    if n_train_pool == 0 or n_test == 0:
-        raise RuntimeError(f"Empty dataset: train_pool={n_train_pool}, test={n_test}")
+    # 2. Single-open decode loop with graceful corrupt-image rejection logging.
+    tagged_entries = [(entry, "train_pool") for entry in train_entries] + [
+        (entry, "test") for entry in test_entries
+    ]
+    total_candidates = len(tagged_entries)
+    valid_images: list[np.ndarray] = []
+    valid_labels: list[int] = []
+    filenames: list[str] = []
+    rejected_files: list[dict[str, object]] = []
+    mode_counts: dict[str, int] = {}
+    converted_modes_by_class: dict[str, dict[str, int]] = {
+        str(label): {} for label, _, _ in CLASSES
+    }
+    n_train_pool = 0
+    n_test = 0
 
-    # 2. Pre-allocate ONE uint8 array for all images (train+val first, then official test).
-    images = np.empty((total, IMAGE_SIZE, IMAGE_SIZE, IMAGE_CHANNELS), dtype=np.uint8)
-    labels = np.empty((total,), dtype=np.int64)
-    filenames = []
-    mode_counts = {}
+    for i, ((img_path, label, rel_name), split_pool) in enumerate(tagged_entries):
+        try:
+            arr, orig_mode = preprocess_image(
+                img_path, target_size=IMAGE_SIZE, return_mode=True
+            )
+        except Exception as exc:
+            rejected_files.append(
+                {
+                    "filename": rel_name,
+                    "label": int(label),
+                    "split_pool": split_pool,
+                    "reason": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            continue
 
-    for i, (img_path, label, rel_name) in enumerate(train_entries + test_entries):
-        # Track original image color modes (RGB, L grayscale, CMYK, etc.) for reporting.
-        with Image.open(img_path) as probe:
-            mode_counts[probe.mode] = mode_counts.get(probe.mode, 0) + 1
-        images[i] = preprocess_image(img_path, target_size=IMAGE_SIZE)
-        labels[i] = label
+        valid_images.append(arr)
+        valid_labels.append(int(label))
         filenames.append(rel_name)
-        if (i + 1) % 2000 == 0 or (i + 1) == total:
-            print(f"[build_subset] Processed {i + 1}/{total} images...")
+        mode_counts[orig_mode] = mode_counts.get(orig_mode, 0) + 1
+        cls_modes = converted_modes_by_class[str(int(label))]
+        cls_modes[orig_mode] = cls_modes.get(orig_mode, 0) + 1
+
+        if split_pool == "train_pool":
+            n_train_pool += 1
+        else:
+            n_test += 1
+
+        if (i + 1) % 2000 == 0 or (i + 1) == total_candidates:
+            print(f"[build_subset] Processed {i + 1}/{total_candidates} candidate images...")
+
+    if n_train_pool == 0 or n_test == 0:
+        raise RuntimeError(
+            f"Empty dataset after filtering corrupt images: train_pool={n_train_pool}, test={n_test}"
+        )
+
+    images = np.stack(valid_images, axis=0).astype(np.uint8)
+    labels = np.asarray(valid_labels, dtype=np.int64)
+    total = len(labels)
 
     # 3. Create stratified TRAIN / VAL / 10%-subset splits and verify zero leakage.
     train_idx, val_idx = make_stratified_train_val_split(
@@ -127,8 +181,8 @@ def build_subset(
 
     # 4. Save ONE compressed .npz file and verify it stays under 200 MB.
     npz_path = out_dir / NPZ_FILENAME
+
     def _save_npz(tmp_path):
-        # Pass an open binary file handle so NumPy never appends an extra '.npz' suffix.
         with tmp_path.open("wb") as f:
             np.savez_compressed(
                 f,
@@ -139,6 +193,7 @@ def build_subset(
                 test_idx=test_idx,
                 train_10pct_idx=train_10pct_idx,
             )
+
     atomic_write(npz_path, _save_npz)
 
     size_mb = npz_path.stat().st_size / (1024.0 * 1024.0)
@@ -154,7 +209,7 @@ def build_subset(
     ]:
         atomic_write(out_dir / fname, lambda tmp, a=arr: _save_npy(tmp, a))
 
-    # 6. Save human-readable splits.json, dataset_meta.json, and checksums.json.
+    # 6. Save splits.json, Table 1.1 / TRAIN-stat dataset_meta.json, and checksums.json.
     splits_data = {
         "split_seed": SPLIT_SEED,
         "counts": {
@@ -174,6 +229,12 @@ def build_subset(
         lambda tmp: tmp.write_text(json.dumps(splits_data, indent=2), encoding="ascii"),
     )
 
+    train_mean, train_std = compute_train_channel_stats(images, train_idx)
+    per_class_counts = _build_per_class_split_counts(
+        labels, train_idx, val_idx, test_idx, train_10pct_idx
+    )
+    total_non_rgb = sum(cnt for mode, cnt in mode_counts.items() if mode != "RGB")
+
     meta = {
         "image_size": IMAGE_SIZE,
         "channels": IMAGE_CHANNELS,
@@ -184,7 +245,14 @@ def build_subset(
         "split_seed": SPLIT_SEED,
         "excluded_filenames": sorted(list(set(EXCLUDED_FILENAMES))),
         "skipped_excluded": {"train": train_skipped, "test": test_skipped},
+        "rejected_count": len(rejected_files),
+        "rejected_files": rejected_files,
         "original_image_modes": mode_counts,
+        "total_non_rgb_converted": int(total_non_rgb),
+        "converted_modes_by_class": converted_modes_by_class,
+        "per_class_split_counts": per_class_counts,
+        "train_channel_mean": [round(v, 6) for v in train_mean],
+        "train_channel_std": [round(v, 6) for v in train_std],
         "filenames": filenames,
     }
     atomic_write(
@@ -198,7 +266,10 @@ def build_subset(
         lambda tmp: tmp.write_text(json.dumps(checksums, indent=2), encoding="ascii"),
     )
 
-    print(f"[build_subset] Done! Saved {npz_path.name} ({size_mb:.2f} MB) -> {out_dir}")
+    print(
+        f"[build_subset] Done! Saved {npz_path.name} ({size_mb:.2f} MB, "
+        f"rejected={len(rejected_files)}) -> {out_dir}"
+    )
     return npz_path, meta
 
 
@@ -206,8 +277,10 @@ def _save_npy(tmp_path, arr):
     """Save a NumPy array through an open file handle (avoids auto '.npy' suffix)."""
     with tmp_path.open("wb") as f:
         np.save(f, arr)
+
+
 def run_smoke_test():
-    """Test the full builder end-to-end on fake RGB, grayscale, and CMYK images."""
+    """Test the full builder end-to-end on RGB, grayscale, CMYK, and corrupt JPEG files."""
     print("[smoke_test] Building tiny fake ImageNet in a temp folder...")
     tmp_root = Path(tempfile.mkdtemp(prefix="ci_smoke_"))
     try:
@@ -221,19 +294,19 @@ def run_smoke_test():
         csv_rows = []
         val_num = 1
 
-        # Create 20 train images + 5 val images per class (250 total).
+        # Create 20 valid train images + 5 val images per class (250 valid), plus 1 corrupt JPEG.
         for label, synset, _name in CLASSES:
             cls_dir = train_root / synset
             cls_dir.mkdir(parents=True, exist_ok=True)
 
+            if label == 0:
+                (cls_dir / f"{synset}_corrupt.JPEG").write_bytes(b"NOT_A_VALID_JPEG_FILE")
+
             for i in range(20):
-                # Mix wide, tall, and square sizes so resize + center-crop gets tested.
                 h, w = [(80, 120), (140, 75), (96, 96)][i % 3]
                 if i % 5 == 0:
-                    # Grayscale ('L') image -> must convert cleanly to RGB.
                     img = Image.fromarray(rng.randint(0, 255, (h, w), dtype=np.uint8), mode="L")
                 elif i % 7 == 0:
-                    # CMYK image -> must convert cleanly to RGB.
                     img = Image.fromarray(rng.randint(0, 255, (h, w, 4), dtype=np.uint8), mode="CMYK")
                 else:
                     img = Image.fromarray(rng.randint(0, 255, (h, w, 3), dtype=np.uint8), mode="RGB")
@@ -246,16 +319,13 @@ def run_smoke_test():
                 Image.fromarray(arr, mode="RGB").save(val_root / f"{img_id}.JPEG", format="JPEG")
                 csv_rows.append((img_id, f"{synset} 0 0 64 64"))
 
-        # Write Kaggle-style validation answer key CSV.
         with (raw_root / "LOC_val_solution.csv").open("w", encoding="ascii", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["ImageId", "PredictionString"])
             writer.writerows(csv_rows)
 
-        # Run the REAL build_subset() function on our fake dataset.
         npz_path, meta = build_subset(input_root=raw_root, output_dir=out_root)
 
-        # Reload the saved .npz archive and verify every shape, dtype, and file.
         data = np.load(npz_path)
         assert data["images"].shape == (250, IMAGE_SIZE, IMAGE_SIZE, IMAGE_CHANNELS)
         assert data["images"].dtype == np.uint8
@@ -263,14 +333,18 @@ def run_smoke_test():
         assert len(data["val_idx"]) == 20
         assert len(data["test_idx"]) == 50
         assert len(data["train_10pct_idx"]) == 20
+        assert meta["rejected_count"] == 1
+        assert meta["rejected_files"][0]["filename"].endswith("_corrupt.JPEG")
         assert meta["original_image_modes"].get("L", 0) > 0
         assert meta["original_image_modes"].get("CMYK", 0) > 0
+        assert len(meta["per_class_split_counts"]) == 10
+        assert len(meta["train_channel_mean"]) == 3
+        assert all(0.0 <= v <= 1.0 for v in meta["train_channel_mean"])
         assert (out_root / "splits.json").exists()
         assert (out_root / "checksums.json").exists()
         print("[smoke_test] Original modes handled:", meta["original_image_modes"])
         print("SMOKE TEST PASSED")
     finally:
-        # Always delete the temp folder even if an assertion fails.
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 

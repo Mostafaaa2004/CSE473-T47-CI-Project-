@@ -3,7 +3,13 @@ import csv
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from src.config import CLASSES, EXCLUDED_FILENAMES, MAX_TRAIN_PER_CLASS, SYNSET_TO_LABEL
+from src.utils.config import get_classes, get_synset_maps, load_base_config
+
+_BASE_CFG = load_base_config()
+CLASSES = get_classes(_BASE_CFG)
+SYNSET_TO_LABEL, _, _ = get_synset_maps(_BASE_CFG)
+EXCLUDED_FILENAMES = list(_BASE_CFG["dataset"]["excluded_filenames"])
+MAX_TRAIN_PER_CLASS = int(_BASE_CFG["dataset"]["max_train_per_class"])
 # Only accept real image extensions (skip hidden OS files or stray text files).
 VALID_EXTS = {".jpg", ".jpeg", ".png"}
 
@@ -49,7 +55,6 @@ def discover_imagenet_paths(input_root):
     for candidate in [
         root / "LOC_val_solution.csv",
         root / "ILSVRC" / "Annotations" / "CLS-LOC" / "val",
-        root / "ILSVRC2012_validation_ground_truth.txt",
     ]:
         if candidate.exists():
             val_gt_path = candidate
@@ -137,6 +142,13 @@ def load_val_ground_truth(val_gt_path, val_dir):
             if synset in SYNSET_TO_LABEL and xml_file.stem in stem_to_name:
                 val_labels[stem_to_name[xml_file.stem]] = SYNSET_TO_LABEL[synset]
         return val_labels
+
+    if gt_path.is_file() and gt_path.suffix.lower() == ".txt":
+        raise ValueError(
+            f"Unsupported .txt validation ground truth ({gt_path}): "
+            "ILSVRC2012_validation_ground_truth.txt stores 1..1000 integer IDs without synset names. "
+            "Provide Kaggle's LOC_val_solution.csv or the CLS-LOC XML annotations directory instead."
+        )
 
     raise ValueError(f"Unsupported validation ground-truth source: {gt_path}")
 

@@ -1,18 +1,32 @@
-# Small module: convert any raw image (RGB, grayscale, CMYK) into a 64x64x3 uint8 array.
+"""Convert raw images (RGB, grayscale, CMYK, RGBA, P) into 64x64x3 uint8 arrays and compute TRAIN stats."""
+
+from __future__ import annotations
 
 import numpy as np
 from PIL import Image, ImageOps
 
-from src.config import IMAGE_CHANNELS, IMAGE_SIZE
+from src.utils.config import load_base_config
+
+_BASE_CFG = load_base_config()
+IMAGE_SIZE = int(_BASE_CFG["dataset"]["image_size"])
+IMAGE_CHANNELS = int(_BASE_CFG["dataset"]["image_channels"])
 
 # Works on both Pillow 9.0 (laptop) and Pillow 10+ (Kaggle/Colab).
 BICUBIC = getattr(Image, "Resampling", Image).BICUBIC
+RESIZE_METHOD = "resize_shorter_side_to_64_then_center_crop_64x64"
 
 
-def preprocess_image(img_path, target_size=IMAGE_SIZE):
-    """Open one image file, make it RGB, resize shorter side, and center-crop."""
-    # 'with' automatically closes the image file after reading so we don't leak file handles.
+def preprocess_image(img_path, target_size=IMAGE_SIZE, return_mode=False):
+    """Open one image file once, validate readability, convert to RGB, resize, and center-crop.
+
+    When ``return_mode=True``, returns ``(arr, orig_mode)`` so callers do not need to open
+    the image twice to record original color modes.
+    """
     with Image.open(img_path) as img:
+        orig_mode = img.mode
+        # Force full pixel decode inside try/except callers so truncated JPEGs fail immediately.
+        img.load()
+
         # Step 1: Fix sideways photos if the file has an EXIF rotation tag.
         img = ImageOps.exif_transpose(img)
 
@@ -40,9 +54,21 @@ def preprocess_image(img_path, target_size=IMAGE_SIZE):
         # Step 5: Turn the PIL image into a NumPy uint8 array (values 0..255).
         arr = np.asarray(img, dtype=np.uint8)
 
-    # Safety check: crash early if anything produced the wrong shape.
     expected_shape = (target_size, target_size, IMAGE_CHANNELS)
     if arr.shape != expected_shape:
         raise ValueError(f"Expected shape {expected_shape}, got {arr.shape} for {img_path}")
 
+    if return_mode:
+        return arr, orig_mode
     return arr
+
+
+def compute_train_channel_stats(images, train_idx) -> tuple[list[float], list[float]]:
+    """Compute per-channel [R, G, B] mean and std in [0, 1] strictly on TRAIN indices."""
+    idx = np.asarray(train_idx, dtype=np.int64)
+    if idx.size == 0:
+        raise ValueError("train_idx must be non-empty when computing channel stats.")
+    train_imgs = np.asarray(images)[idx].astype(np.float64) / 255.0
+    mean = train_imgs.mean(axis=(0, 1, 2))
+    std = train_imgs.std(axis=(0, 1, 2))
+    return [float(x) for x in mean], [float(x) for x in std]

@@ -1,0 +1,29 @@
+run_id: "m1_probe_linear"
+task: "probe"
+seed: 47
+
+model:
+  type: "linear_probe"
+  latent_dim: 128
+
+loss:
+  type: "cross_entropy"
+
+optimizer:
+  type: "adamw"
+
+scheduler:
+  type: "none"
+
+train:
+  augment_train: false
+  run_10pct_repeats: true
+  selection_metric: "val_macro_f1"
+
+trials:
+  - {trial_id: "lin_t01", lr: 1.0e-1, weight_decay: 0.0,    batch_size: 256}
+  - {trial_id: "lin_t02", lr: 3.0e-2, weight_decay: 1.0e-4, batch_size: 256}
+  - {trial_id: "lin_t03", lr: 1.0e-2, weight_decay: 0.0,    batch_size: 256}
+  - {trial_id: "lin_t04", lr: 1.0e-2, weight_decay: 1.0e-3, batch_size: 256}
+  - {trial_id: "lin_t05", lr: 3.0e-3, weight_decay: 1.0e-4, batch_size: 128}
+  - {trial_id: "lin_t06", lr: 1.0e-3, weight_decay: 1.0e-2, batch_size: 128}

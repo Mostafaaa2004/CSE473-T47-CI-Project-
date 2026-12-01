@@ -4,7 +4,11 @@ from pathlib import Path
 
 import numpy as np
 
-from src.config import CLASSES, NUM_CLASSES
+from src.utils.config import get_classes, load_base_config
+
+_BASE_CFG = load_base_config()
+CLASSES = get_classes(_BASE_CFG)
+NUM_CLASSES = len(CLASSES)
 from src.utils.checkpoint import atomic_write_file
 
 # Optional matplotlib import for saving confusion-matrix heatmaps in Colab.

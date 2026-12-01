@@ -2,7 +2,13 @@
 
 import numpy as np
 
-from src.config import NUM_CLASSES, SPLIT_SEED, TEN_PERCENT_FRACTION, VAL_FRACTION
+from src.utils.config import get_classes, load_base_config
+
+_BASE_CFG = load_base_config()
+NUM_CLASSES = len(get_classes(_BASE_CFG))
+SPLIT_SEED = int(_BASE_CFG["splits"]["split_seed"])
+VAL_FRACTION = float(_BASE_CFG["splits"]["val_fraction"])
+TEN_PERCENT_FRACTION = float(_BASE_CFG["splits"]["ten_percent_fraction"])
 
 
 def make_stratified_train_val_split(labels, val_fraction=VAL_FRACTION, seed=SPLIT_SEED):
