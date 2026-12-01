@@ -1,75 +1,141 @@
-# Image classifiers for Part B:
-#   1) EncoderClassifier: ConvEncoder + classification head (Fine-tuned AE OR Random Baseline)
-#   2) ResNet18Classifier: ImageNet-pretrained ResNet-18 ceiling (standard vs small_64 stem)
+"""Image classifiers for Part B and Milestone 2:
+  1) EncoderClassifier: shared ConvEncoder + configurable DRY head (gap | flatten | latent)
+  2) ResNet18Classifier: ImageNet-pretrained ResNet-18 ceiling (standard vs small_64 stem)
+"""
 
-from src.config import NUM_CLASSES
-from src.models.autoencoder import ConvAutoencoder, ConvEncoder
+from __future__ import annotations
+
+from pathlib import Path
+
+import torch
+import torch.nn as nn
+from torchvision import models as tv_models
+
+from src.models.encoder import ConvEncoder
 from src.utils.checkpoint import load_checkpoint
+from src.utils.config import get_classes, load_base_config
 
-# PyTorch and torchvision are available in Colab; allow syntax/trial checks anywhere.
-try:
-    import torch
-    import torch.nn as nn
-    from torchvision import models as tv_models
-    _BASE_MODULE = nn.Module
-except ImportError:
-    torch = None
-    nn = None
-    tv_models = None
-    _BASE_MODULE = object
+_DEFAULT_NUM_CLASSES = len(get_classes(load_base_config()))
 
 
-def _require_torch():
-    if torch is None or nn is None:
-        raise ImportError("PyTorch and torchvision are required to build image classifiers.")
+class EncoderClassifier(nn.Module):
+    """Unified classifier for Fine-Tuned AE Encoder and Random-Init Supervised Baseline."""
 
+    VALID_HEAD_TYPES = ("gap", "flatten", "latent")
 
-class EncoderClassifier(_BASE_MODULE):
-    """Same architecture used for BOTH Fine-Tuned AE (ae_best_pt set) and Baseline (None)."""
-
-    def __init__(self, latent_dim=128, dropout=0.2, num_classes=NUM_CLASSES, ae_best_pt=None):
-        _require_torch()
+    def __init__(
+        self,
+        encoder: ConvEncoder,
+        num_classes: int = _DEFAULT_NUM_CLASSES,
+        head_type: str = "gap",
+        dropout: float = 0.2,
+        latent_dim: int | None = None,
+        latent_activation: bool = False,
+        freeze_backbone: bool = False,
+    ) -> None:
         super().__init__()
-        self.encoder = ConvEncoder(latent_dim=int(latent_dim))
+        if head_type not in self.VALID_HEAD_TYPES:
+            raise ValueError(
+                f"head_type must be one of {self.VALID_HEAD_TYPES}, got {head_type!r}"
+            )
+        self.encoder = encoder
+        self.num_classes = int(num_classes)
+        self.head_type = head_type
+        self.fc_z: nn.Linear | None = None
 
-        # Load winning Part A encoder weights if provided; otherwise stay randomly initialized.
-        if ae_best_pt is not None:
-            ae = ConvAutoencoder(latent_dim=int(latent_dim))
-            ckpt = load_checkpoint(ae_best_pt)
-            ae.load_state_dict(ckpt["model_state_dict"])
-            self.encoder.load_state_dict(ae.encoder.state_dict())
+        if head_type == "gap":
+            self.head = nn.Sequential(
+                nn.AdaptiveAvgPool2d(1),
+                nn.Flatten(start_dim=1),
+                nn.Dropout(p=float(dropout)),
+                nn.Linear(encoder.out_channels, self.num_classes),
+            )
+        elif head_type == "flatten":
+            self.head = nn.Sequential(
+                nn.Dropout(p=float(dropout)),
+                nn.Linear(encoder.out_dim, self.num_classes),
+            )
+        else:  # head_type == "latent"
+            if latent_dim is None:
+                raise ValueError("latent_dim must be provided when head_type='latent'")
+            self.fc_z = nn.Linear(encoder.out_dim, int(latent_dim))
+            layers: list[nn.Module] = []
+            if latent_activation:
+                layers.append(nn.ReLU(inplace=True))
+            layers.extend(
+                [
+                    nn.Dropout(p=float(dropout)),
+                    nn.Linear(int(latent_dim), self.num_classes),
+                ]
+            )
+            self.head = nn.Sequential(*layers)
 
-        # Ensure every encoder weight is unlocked and trainable end-to-end.
+        if freeze_backbone:
+            self.freeze_encoder()
+
+    def freeze_encoder(self) -> None:
+        """Freeze ConvEncoder parameters."""
+        for p in self.encoder.parameters():
+            p.requires_grad = False
+
+    def unfreeze_encoder(self) -> None:
+        """Unfreeze ConvEncoder parameters for end-to-end fine-tuning."""
         for p in self.encoder.parameters():
             p.requires_grad = True
 
-        self.head = nn.Sequential(
-            nn.ReLU(inplace=True),
-            nn.Dropout(p=float(dropout)),
-            nn.Linear(int(latent_dim), int(num_classes)),
-        )
+    def load_encoder_from_checkpoint(self, ckpt_path: str | Path) -> None:
+        """Load ``encoder.*`` (and ``fc_z.*`` when ``head_type='latent'``) from an AE/VAE checkpoint."""
+        ckpt = load_checkpoint(ckpt_path)
+        state = ckpt.get("model_state_dict", ckpt)
 
-    def forward(self, x):
-        z = self.encoder(x)
-        return self.head(z)
+        enc_state = {
+            k[len("encoder.") :]: v for k, v in state.items() if k.startswith("encoder.")
+        }
+        if not enc_state:
+            raise KeyError(f"No 'encoder.*' keys found in checkpoint: {ckpt_path}")
+        self.encoder.load_state_dict(enc_state, strict=True)
 
-    def parameter_groups(self, base_lr, encoder_lr_scale=1.0):
-        """Allow gentler learning rate on pretrained encoder weights vs. fresh head."""
+        if self.head_type == "latent" and self.fc_z is not None:
+            fc_state = {
+                k[len("fc_z.") :]: v for k, v in state.items() if k.startswith("fc_z.")
+            }
+            if fc_state:
+                self.fc_z.load_state_dict(fc_state, strict=True)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.head_type == "gap":
+            feats = self.encoder.forward_features(x)
+            return self.head(feats)
+        flat = self.encoder(x)
+        if self.head_type == "latent":
+            assert self.fc_z is not None
+            return self.head(self.fc_z(flat))
+        return self.head(flat)
+
+    def parameter_groups(self, base_lr: float, backbone_lr_scale: float = 1.0) -> list[dict]:
+        """Separate encoder and classification head parameter groups for differential LR."""
+        head_params = list(self.head.parameters())
+        if self.fc_z is not None:
+            head_params.extend(self.fc_z.parameters())
         return [
-            {"params": self.encoder.parameters(), "lr": float(base_lr) * float(encoder_lr_scale)},
-            {"params": self.head.parameters(), "lr": float(base_lr)},
+            {"params": list(self.encoder.parameters()), "lr": float(base_lr) * float(backbone_lr_scale)},
+            {"params": head_params, "lr": float(base_lr)},
         ]
 
 
-class ResNet18Classifier(_BASE_MODULE):
+class ResNet18Classifier(nn.Module):
     """ImageNet-pretrained ResNet-18 ceiling model (supports 'standard' and 'small_64' stems)."""
 
-    def __init__(self, stem_mode="standard", dropout=0.2, num_classes=NUM_CLASSES, pretrained=True):
-        _require_torch()
+    def __init__(
+        self,
+        stem_mode: str = "standard",
+        dropout: float = 0.2,
+        num_classes: int = _DEFAULT_NUM_CLASSES,
+        pretrained: bool = True,
+    ) -> None:
         super().__init__()
         self.stem_mode = stem_mode
 
-        # Support both newer torchvision weights enum and older pretrained=True API.
         if pretrained:
             try:
                 backbone = tv_models.resnet18(weights=tv_models.ResNet18_Weights.DEFAULT)
@@ -95,17 +161,17 @@ class ResNet18Classifier(_BASE_MODULE):
         )
         self.backbone = backbone
 
-        # Apply ImageNet mean/std normalization inside forward() so DataLoader stays identical for all models.
+        # Apply ImageNet mean/std normalization inside forward() so DataLoader stays uniform ([0, 1]).
         mean = torch.tensor([0.485, 0.456, 0.406], dtype=torch.float32).view(1, 3, 1, 1)
         std = torch.tensor([0.229, 0.224, 0.225], dtype=torch.float32).view(1, 3, 1, 1)
         self.register_buffer("im_mean", mean)
         self.register_buffer("im_std", std)
 
-    def forward(self, x):
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         x_norm = (x - self.im_mean) / self.im_std
         return self.backbone(x_norm)
 
-    def parameter_groups(self, base_lr, backbone_lr_scale=1.0):
+    def parameter_groups(self, base_lr: float, backbone_lr_scale: float = 1.0) -> list[dict]:
         """Allow optional lower LR on pretrained ResNet layers vs. fresh fc head."""
         head_params = list(self.backbone.fc.parameters())
         head_ids = {id(p) for p in head_params}

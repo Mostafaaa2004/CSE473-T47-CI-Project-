@@ -1,40 +1,36 @@
-# Frozen-encoder classification heads: (a) Linear Probe and (b) 1-hidden-layer MLP Probe.
+"""Frozen-encoder classification heads: (a) Linear Probe and (b) 1-hidden-layer MLP Probe."""
 
-from src.config import NUM_CLASSES
+from __future__ import annotations
 
-# PyTorch is available on Colab; keep module importable locally without torch.
-try:
-    import torch
-    import torch.nn as nn
-    _BASE_MODULE = nn.Module
-except ImportError:
-    torch = None
-    nn = None
-    _BASE_MODULE = object
+import torch
+import torch.nn as nn
+
+from src.utils.config import get_classes, load_base_config
+
+_DEFAULT_NUM_CLASSES = len(get_classes(load_base_config()))
 
 
-def _require_torch():
-    if torch is None or nn is None:
-        raise ImportError("PyTorch is required to instantiate probe models.")
+class LinearProbe(nn.Module):
+    """Linear probe mapping frozen latent features ``z`` -> class logits."""
 
-
-class LinearProbe(_BASE_MODULE):
-    """(a) Simplest probe: one linear layer mapping latent vector z -> 10 class scores."""
-
-    def __init__(self, latent_dim, num_classes=NUM_CLASSES):
-        _require_torch()
+    def __init__(self, latent_dim: int, num_classes: int = _DEFAULT_NUM_CLASSES) -> None:
         super().__init__()
         self.net = nn.Linear(int(latent_dim), int(num_classes))
 
-    def forward(self, z):
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
         return self.net(z)
 
 
-class MLPProbe(_BASE_MODULE):
-    """(b) Small nonlinear probe: one hidden layer (Linear -> ReLU -> Dropout -> Linear)."""
+class MLPProbe(nn.Module):
+    """One-hidden-layer nonlinear probe: Linear -> ReLU -> Dropout -> Linear."""
 
-    def __init__(self, latent_dim, hidden_dim=256, dropout=0.2, num_classes=NUM_CLASSES):
-        _require_torch()
+    def __init__(
+        self,
+        latent_dim: int,
+        hidden_dim: int = 256,
+        dropout: float = 0.2,
+        num_classes: int = _DEFAULT_NUM_CLASSES,
+    ) -> None:
         super().__init__()
         self.net = nn.Sequential(
             nn.Linear(int(latent_dim), int(hidden_dim)),
@@ -43,19 +39,25 @@ class MLPProbe(_BASE_MODULE):
             nn.Linear(int(hidden_dim), int(num_classes)),
         )
 
-    def forward(self, z):
+    def forward(self, z: torch.Tensor) -> torch.Tensor:
         return self.net(z)
 
 
-def build_probe(model_type, latent_dim, hidden_dim=256, dropout=0.2, num_classes=NUM_CLASSES):
-    """Factory that constructs either 'linear' or 'mlp' probe cleanly."""
-    if model_type == "linear":
+def build_probe(
+    model_type: str,
+    latent_dim: int,
+    hidden_dim: int = 256,
+    dropout: float = 0.2,
+    num_classes: int = _DEFAULT_NUM_CLASSES,
+) -> nn.Module:
+    """Construct either a ``linear`` or ``mlp`` probe."""
+    if model_type in ("linear", "linear_probe"):
         return LinearProbe(latent_dim=latent_dim, num_classes=num_classes)
-    if model_type == "mlp":
+    if model_type in ("mlp", "mlp_probe"):
         return MLPProbe(
             latent_dim=latent_dim,
             hidden_dim=hidden_dim,
             dropout=dropout,
             num_classes=num_classes,
         )
-    raise ValueError(f"Unknown probe model_type: {model_type!r} (expected 'linear' or 'mlp').")
+    raise ValueError(f"Unknown probe model_type: {model_type!r}")
