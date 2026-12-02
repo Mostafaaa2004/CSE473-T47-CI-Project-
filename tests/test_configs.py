@@ -108,3 +108,54 @@ def test_notebook_01_autoencoder_valid_json_and_imports():
                     assert hasattr(mod, alias.name), (
                         f"Missing {alias.name} in {node.module} referenced by 01_autoencoder.ipynb"
                     )
+
+
+def test_run_study_single_run_filter_and_standalone():
+    script_path = str(PROJECT_ROOT / "scripts" / "run_study.py")
+
+    # 1. Sweep + --run filters to only that config.
+    filtered = subprocess.run(
+        [
+            sys.executable,
+            script_path,
+            "--sweep",
+            "configs/sweeps/m1_ae_sweep.yaml",
+            "--run",
+            "m1_ae_d128",
+            "--dry-run",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "configs/m1_ae_d128.yaml" in filtered.stdout
+    for other in ("m1_ae_d32.yaml", "m1_ae_d512.yaml", "m1_ae_d128_denoise.yaml"):
+        assert other not in filtered.stdout
+
+    # 2. Standalone --run without --sweep resolves AE config and train_ae entrypoint.
+    standalone_ae = subprocess.run(
+        [sys.executable, script_path, "--run", "m1_ae_d128", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "src.cli.train_ae" in standalone_ae.stdout
+    assert "configs/m1_ae_d128.yaml" in standalone_ae.stdout
+
+    # 3. Standalone --run with path resolves probe config and train_cls entrypoint.
+    standalone_cls = subprocess.run(
+        [sys.executable, script_path, "--run", "configs/m1_probe_linear.yaml", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "src.cli.train_cls" in standalone_cls.stdout
+    assert "configs/m1_probe_linear.yaml" in standalone_cls.stdout
+
+    # 4. Invalid --run fails cleanly with non-zero exit code.
+    bad = subprocess.run(
+        [sys.executable, script_path, "--run", "nonexistent", "--dry-run"],
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode != 0
