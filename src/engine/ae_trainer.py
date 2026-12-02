@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -9,13 +11,25 @@ from typing import Any
 import numpy as np
 import torch
 import torch.nn as nn
+import yaml
 from PIL import Image
 
-from src.data.dataset import get_one_val_index_per_class, uint8_hwc_to_float_chw
+from src.data.dataset import get_one_val_index_per_class, make_dataloaders, uint8_hwc_to_float_chw
 from src.engine.base_trainer import BaseTrainer
-from src.engine.factories import measure_inference_time
+from src.engine.factories import build_optimizer, measure_inference_time
+from src.engine.tracker import RunTracker
+from src.losses import build_loss
 from src.models.autoencoder import add_gaussian_noise, count_parameters
-from src.utils.checkpoint import atomic_write_file, mark_run_done, update_peak_gpu_bytes
+from src.models.registry import build_model
+from src.utils.checkpoint import (
+    atomic_write_file,
+    get_run_paths,
+    load_checkpoint,
+    mark_run_done,
+    update_peak_gpu_bytes,
+)
+from src.utils.config import PROJECT_ROOT, deep_merge, load_base_config, load_config
+from src.utils.seed import set_seed
 
 try:
     import matplotlib
@@ -48,15 +62,27 @@ def _stitch_recon_grid(orig_chw: np.ndarray, recon_chw: np.ndarray, pad: int = 4
     return Image.fromarray(canvas, mode="RGB")
 
 
-def save_10class_recon_grid(
+def _extract_latents_from_outputs(
+    model: nn.Module,
+    outputs: dict[str, torch.Tensor],
+    x_clean: torch.Tensor,
+) -> torch.Tensor:
+    """Reuse latent tensor from model forward outputs before falling back to extract_features()."""
+    if "mu" in outputs:
+        return outputs["mu"]
+    if "z" in outputs:
+        return outputs["z"]
+    return model.extract_features(x_clean)
+
+
+def _build_10class_recon_grid_image(
     model: nn.Module,
     npz_data: dict[str, np.ndarray] | None,
     val_loader: Any,
     device: torch.device,
-    output_path: str | Path,
     num_classes: int = 10,
-) -> Path:
-    """Save a 10-column VAL reconstruction grid covering one clean image per class 0..9."""
+) -> Image.Image:
+    """Build a 10-column VAL reconstruction grid Image covering one clean image per class 0..9."""
     model.eval()
     if npz_data is not None:
         indices = get_one_val_index_per_class(npz_data, num_classes=num_classes)
@@ -80,10 +106,29 @@ def save_10class_recon_grid(
         outputs = model(x_clean)
         x_recon = outputs["x_recon"]
 
-    grid_img = _stitch_recon_grid(
+    return _stitch_recon_grid(
         x_clean.detach().cpu().numpy(),
         x_recon.detach().cpu().numpy(),
         pad=4,
+    )
+
+
+def save_10class_recon_grid(
+    model: nn.Module,
+    npz_data: dict[str, np.ndarray] | None,
+    val_loader: Any,
+    device: torch.device,
+    output_path: str | Path,
+    num_classes: int = 10,
+    extra_output_paths: list[str | Path] | None = None,
+) -> Path:
+    """Save a 10-column VAL reconstruction grid covering one clean image per class 0..9."""
+    grid_img = _build_10class_recon_grid_image(
+        model=model,
+        npz_data=npz_data,
+        val_loader=val_loader,
+        device=device,
+        num_classes=num_classes,
     )
 
     def _write_png(tmp_path: Path) -> None:
@@ -91,6 +136,8 @@ def save_10class_recon_grid(
             grid_img.save(f, format="PNG")
 
     atomic_write_file(output_path, _write_png)
+    for extra_path in extra_output_paths or []:
+        atomic_write_file(extra_path, _write_png)
     return Path(output_path)
 
 
@@ -162,7 +209,7 @@ class AETrainer(BaseTrainer):
                 outputs = self.model(x_clean)
                 total_se += float(mse_sum(outputs["x_recon"], x_clean).item())
                 total_elems += int(x_clean.numel())
-                feats = self.model.extract_features(x_clean)
+                feats = _extract_latents_from_outputs(self.model, outputs, x_clean)
                 latents.append(feats.detach().cpu().numpy())
 
         val_mse = total_se / float(max(1, total_elems))
@@ -189,11 +236,11 @@ class AETrainer(BaseTrainer):
         start_epoch = int(state["epoch"]) + 1
         global_step = int(state["global_step"])
         best_val_mse = float(state["best_val"])
-        no_improve = int(state["no_improve_evals"])
         history: list[dict[str, Any]] = list(state["history"])
         prev_time_sec = float(state["prev_time_sec"])
         prev_peak_gpu_bytes = int(state["prev_peak_gpu_bytes"])
-        run_id = str(self.cfg["run_id"])
+        run_id = str(self.tracker.run_id)
+        loss_reduction = str(getattr(self.loss_fn, "reduction", "mean")).lower()
 
         session_start = time.perf_counter()
         try:
@@ -206,7 +253,8 @@ class AETrainer(BaseTrainer):
                     x_clean = batch[0] if isinstance(batch, (tuple, list)) else batch
                     loss_dict = self.train_step(batch)
                     elems = int(x_clean.numel())
-                    tr_loss_sum += float(loss_dict["loss"].item()) * elems
+                    loss_val = float(loss_dict["loss"].item())
+                    tr_loss_sum += loss_val if loss_reduction == "sum" else (loss_val * elems)
                     tr_elems += elems
                     global_step += 1
 
@@ -220,12 +268,11 @@ class AETrainer(BaseTrainer):
                 is_best = val_stats["val_mse"] < best_val_mse
                 if is_best:
                     best_val_mse = val_stats["val_mse"]
-                    no_improve = 0
-                else:
-                    no_improve += 1
 
                 peak_mb_preview = round(
-                    update_peak_gpu_bytes(prev_peak_gpu_bytes) / (1024.0 * 1024.0), 2
+                    update_peak_gpu_bytes(prev_peak_gpu_bytes, device=self.device)
+                    / (1024.0 * 1024.0),
+                    2,
                 )
                 history.append(
                     {
@@ -244,7 +291,7 @@ class AETrainer(BaseTrainer):
                     epoch=epoch,
                     global_step=global_step,
                     best_val=best_val_mse,
-                    no_improve_evals=no_improve,
+                    no_improve_evals=0,
                     history=history,
                     total_time_sec=total_time_sec,
                     prev_peak_gpu_bytes=prev_peak_gpu_bytes,
@@ -268,32 +315,40 @@ class AETrainer(BaseTrainer):
             final_val = self.evaluate_val()
             inf_stats = measure_inference_time(self.model, self.loaders["val"], self.device)
 
+            extra_grids = (
+                [self.figures_dir / f"{run_id}_recon_grid.png"]
+                if self.figures_dir is not None
+                else None
+            )
             grid_path = save_10class_recon_grid(
                 self.model,
                 self.npz_data,
                 self.loaders["val"],
                 self.device,
                 self.run_dir / "recon_grid.png",
+                extra_output_paths=extra_grids,
             )
             curves_path = None
             if self.figures_dir is not None:
-                save_10class_recon_grid(
-                    self.model,
-                    self.npz_data,
-                    self.loaders["val"],
-                    self.device,
-                    self.figures_dir / f"{run_id}_recon_grid.png",
-                )
                 curves_path = save_ae_curves_png(history, self.figures_dir / f"{run_id}_curves.png")
 
             final_time_sec = prev_time_sec + (time.perf_counter() - session_start)
-            final_peak_bytes = update_peak_gpu_bytes(prev_peak_gpu_bytes)
+            final_peak_bytes = update_peak_gpu_bytes(prev_peak_gpu_bytes, device=self.device)
             peak_gpu_mb = round(final_peak_bytes / (1024.0 * 1024.0), 2)
 
+            seed_val = int(self.cfg.get("seed", self.cfg["splits"]["base_train_seed"]))
+            ckpt_id = f"{run_id}_100pct_seed{seed_val}"
             best_pt_path, best_sha = self._register_best_checkpoint(
                 val_metric_name="val_mse",
                 val_metric_value=final_val["val_mse"],
                 split_regime="100pct",
+                checkpoint_id=ckpt_id,
+            )
+            bottleneck_params = (
+                int(count_parameters(self.model.fc_z)) if hasattr(self.model, "fc_z") else 0
+            )
+            best_rel_path = (
+                self._relative_to_results(Path(best_pt_path)) if best_pt_path is not None else None
             )
 
             summary = {
@@ -302,18 +357,23 @@ class AETrainer(BaseTrainer):
                 "latent_dim": int(final_val["latent_dim"]),
                 "noise_std": float(self.noise_std),
                 "epochs": epochs,
-                "seed": int(self.cfg.get("seed", self.cfg["splits"]["base_train_seed"])),
+                "seed": seed_val,
                 "encoder_params": int(count_parameters(self.model.encoder)),
+                "bottleneck_params": bottleneck_params,
                 "num_params": int(count_parameters(self.model)),
                 "best_val_mse": float(final_val["val_mse"]),
                 "val_metrics": final_val,
                 "inference_ms_per_img": inf_stats["ms_per_image"],
                 "total_train_time_sec": round(final_time_sec, 3),
                 "peak_gpu_mem_mb": peak_gpu_mb,
+                "best_checkpoint_id": ckpt_id if best_pt_path is not None else None,
                 "best_checkpoint_path": best_pt_path,
+                "best_checkpoint_rel_path": best_rel_path,
                 "best_checkpoint_sha256": best_sha,
                 "recon_grid": str(grid_path),
+                "recon_grid_rel_path": self._relative_to_results(grid_path),
                 "curves_png": str(curves_path) if curves_path else None,
+                "curves_rel_path": self._relative_to_results(curves_path) if curves_path else None,
             }
             mark_run_done(self.run_dir, summary)
             self.tracker.finish(
@@ -325,6 +385,195 @@ class AETrainer(BaseTrainer):
                 val_metrics=final_val,
             )
             return summary
+        except KeyboardInterrupt:
+            interrupted_sec = prev_time_sec + (time.perf_counter() - session_start)
+            interrupted_bytes = update_peak_gpu_bytes(prev_peak_gpu_bytes, device=self.device)
+            self.tracker.interrupt(
+                total_train_time_sec=round(interrupted_sec, 3),
+                peak_gpu_mem_mb=round(interrupted_bytes / (1024.0 * 1024.0), 2),
+            )
+            raise
         except BaseException as exc:
             self.tracker.fail(exc)
             raise
+
+
+def run_ae_interrupt_resume_smoke_test(device: torch.device | None = None) -> dict[str, Any]:
+    """Run an isolated 4-epoch ConvAE smoke test: interrupt at 2, resume to 4, skip when done."""
+    dev = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    rng = np.random.RandomState(47)
+    images = rng.randint(0, 255, size=(60, 64, 64, 3), dtype=np.uint8)
+    labels = np.repeat(np.arange(10, dtype=np.int64), 6)
+    npz_data = {
+        "images": images,
+        "labels": labels,
+        "train_idx": np.array([c * 6 + i for c in range(10) for i in range(4)], dtype=np.int64),
+        "val_idx": np.array([c * 6 + 4 for c in range(10)], dtype=np.int64),
+        "test_idx": np.array([c * 6 + 5 for c in range(10)], dtype=np.int64),
+        "train_10pct_idx": np.array([c * 6 for c in range(10)], dtype=np.int64),
+    }
+
+    with tempfile.TemporaryDirectory(prefix="ae_smoke_") as tmp_dir:
+        res_root = Path(tmp_dir) / "results"
+        run_id = "ae_smoke"
+        run_dir = res_root / "artifacts" / run_id
+        cfg = deep_merge(
+            load_base_config(),
+            {
+                "run_id": run_id,
+                "task": "ae",
+                "seed": 47,
+                "model": {
+                    "type": "conv_ae",
+                    "encoder_channels": [16, 32, 64, 128],
+                    "latent_dim": 32,
+                },
+                "loss": {"type": "ae_mse"},
+                "optimizer": {"type": "adam", "lr": 1e-3},
+                "scheduler": {"type": "none"},
+                "train": {"epochs": 4, "batch_size": 16, "noise_std": 0.0, "num_workers": 0},
+            },
+        )
+
+        def _make_trainer() -> AETrainer:
+            set_seed(47)
+            loaders = make_dataloaders(
+                npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0
+            )
+            model = build_model(cfg["model"]).to(dev)
+            loss_fn = build_loss(cfg["loss"])
+            opt = build_optimizer(model.parameters(), cfg["optimizer"])
+            tracker = RunTracker(run_id, "ae", cfg, runs_dir=res_root / "runs", member="smoke")
+            return AETrainer(
+                model=model,
+                loss_fn=loss_fn,
+                optimizer=opt,
+                scheduler=None,
+                loaders=loaders,
+                tracker=tracker,
+                cfg=cfg,
+                device=dev,
+                run_dir=run_dir,
+                checkpoints_csv=res_root / "checkpoints.csv",
+                results_root=res_root,
+                npz_data=npz_data,
+                figures_dir=res_root / "figures",
+            )
+
+        res_int = _make_trainer().fit(stop_after_epoch=2)
+        if res_int.get("status") != "interrupted" or int(res_int.get("epoch", 0)) != 2:
+            raise AssertionError(f"Expected interrupt at epoch 2, got {res_int}")
+
+        rpaths = get_run_paths(run_dir)
+        if not rpaths["last_pt"].exists() or rpaths["done_json"].exists():
+            raise AssertionError("Checkpoint state mismatch after epoch-2 interrupt.")
+
+        res_done = _make_trainer().fit()
+        if not rpaths["done_json"].exists():
+            raise AssertionError("done.json was not written after resuming to epoch 4.")
+
+        ckpt = load_checkpoint(rpaths["last_pt"])
+        epochs_logged = [int(row["epoch"]) for row in ckpt["history"]]
+        if epochs_logged != [1, 2, 3, 4]:
+            raise AssertionError(f"Expected epochs [1, 2, 3, 4], got {epochs_logged}")
+
+        with Image.open(run_dir / "recon_grid.png") as grid_img:
+            grid_size = list(grid_img.size)
+        if grid_size != [684, 140]:
+            raise AssertionError(f"Unexpected recon grid size {grid_size}; expected [684, 140]")
+
+        if not (res_root / "checkpoints.csv").exists():
+            raise AssertionError("checkpoints.csv was not created by smoke test.")
+
+        res_skip = _make_trainer().fit()
+        if float(res_skip["best_val_mse"]) != float(res_done["best_val_mse"]):
+            raise AssertionError("Skip-on-done returned different best_val_mse.")
+
+        return {
+            "status": "passed",
+            "epochs_completed": 4,
+            "best_val_mse": float(res_done["best_val_mse"]),
+            "grid_size": grid_size,
+        }
+
+
+def summarize_ae_sweep(
+    sweep_path: str | Path,
+    results_root: str | Path,
+    probe_scores: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Aggregate finished Part A AE runs from a sweep YAML and select the winning checkpoint."""
+    s_path = Path(sweep_path).expanduser()
+    if not s_path.is_absolute():
+        s_path = (PROJECT_ROOT / s_path).resolve()
+    else:
+        s_path = s_path.resolve()
+    if not s_path.exists():
+        raise FileNotFoundError(f"Sweep YAML not found: {s_path}")
+
+    sweep = yaml.safe_load(s_path.read_text(encoding="utf-8"))
+    sweep_id = str(sweep["sweep_id"])
+    res_root = Path(results_root).expanduser().resolve()
+
+    run_summaries: list[dict[str, Any]] = []
+    for rel_cfg in sweep["runs"]:
+        cfg_path = Path(rel_cfg)
+        if not cfg_path.is_absolute():
+            cfg_path = (PROJECT_ROOT / cfg_path).resolve()
+        run_cfg = load_config(cfg_path)
+        run_id = str(run_cfg["run_id"])
+        done_path = res_root / "artifacts" / run_id / "done.json"
+        if not done_path.exists():
+            raise FileNotFoundError(
+                f"Cannot summarize sweep '{sweep_id}': missing finished run artifact {done_path}"
+            )
+        run_summaries.append(json.loads(done_path.read_text(encoding="utf-8")))
+
+    if not run_summaries:
+        raise ValueError(f"Sweep '{sweep_id}' has no runs.")
+
+    selection = dict(sweep.get("selection") or {})
+    metric = str(selection.get("metric", "val_mse"))
+    allowed = selection.get("allowed_metrics")
+    if allowed and metric not in allowed:
+        raise ValueError(
+            f"Selection metric {metric!r} is not in allowed_metrics={list(allowed)}."
+        )
+
+    if metric == "val_mse":
+        winner = min(run_summaries, key=lambda r: float(r["best_val_mse"]))
+    elif metric == "manual_run_id":
+        manual_id = selection.get("manual_run_id")
+        if not manual_id:
+            raise ValueError("selection.metric='manual_run_id' requires a non-empty manual_run_id.")
+        matches = [r for r in run_summaries if r["run_id"] == manual_id]
+        if not matches:
+            raise ValueError(
+                f"manual_run_id={manual_id!r} not found among runs {[r['run_id'] for r in run_summaries]}."
+            )
+        winner = matches[0]
+    elif metric == "val_probe_macro_f1":
+        if not probe_scores:
+            raise ValueError(
+                "selection.metric='val_probe_macro_f1' requires probe_scores={run_id: macro_f1}."
+            )
+        missing = [r["run_id"] for r in run_summaries if r["run_id"] not in probe_scores]
+        if missing:
+            raise ValueError(f"probe_scores missing entries for AE runs: {missing}")
+        winner = max(run_summaries, key=lambda r: float(probe_scores[r["run_id"]]))
+    else:
+        raise ValueError(f"Unsupported AE selection metric: {metric!r}")
+
+    summary = {
+        "sweep_id": sweep_id,
+        "selection_metric": metric,
+        "num_runs": len(run_summaries),
+        "runs": run_summaries,
+        "winner": winner,
+    }
+    summary_path = res_root / "artifacts" / sweep_id / f"{sweep_id}_summary.json"
+    atomic_write_file(
+        summary_path,
+        lambda tmp: tmp.write_text(json.dumps(summary, indent=2), encoding="utf-8"),
+    )
+    return summary

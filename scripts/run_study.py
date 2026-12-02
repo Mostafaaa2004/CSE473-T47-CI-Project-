@@ -11,6 +11,8 @@ from pathlib import Path
 import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 
 def build_sweep_commands(
@@ -72,6 +74,35 @@ def main(argv: list[str] | None = None) -> None:
         print(f"[run_study] {printable}")
         if not args.dry_run:
             subprocess.run(cmd, cwd=str(PROJECT_ROOT), check=True)
+
+    if not args.dry_run:
+        sweep_path = Path(args.sweep).expanduser()
+        if not sweep_path.is_absolute():
+            sweep_path = (PROJECT_ROOT / sweep_path).resolve()
+        else:
+            sweep_path = sweep_path.resolve()
+        sweep = yaml.safe_load(sweep_path.read_text(encoding="utf-8"))
+        if sweep.get("entrypoint") == "src.cli.train_ae" and sweep.get("selection"):
+            from src.engine.ae_trainer import summarize_ae_sweep
+            from src.utils.config import get_paths
+
+            res_root = (
+                Path(args.results_root).expanduser().resolve()
+                if args.results_root
+                else get_paths(args.data_root)["results_dir"]
+            )
+            summary = summarize_ae_sweep(sweep_path, results_root=res_root)
+            winner = summary["winner"]
+            summary_json = (
+                res_root / "artifacts" / summary["sweep_id"] / f"{summary['sweep_id']}_summary.json"
+            )
+            print(
+                f"[run_study] AE sweep '{summary['sweep_id']}' winner "
+                f"({summary['selection_metric']}): {winner['run_id']} "
+                f"| val_mse={winner['best_val_mse']:.6f} "
+                f"| ckpt={winner.get('best_checkpoint_rel_path') or winner.get('best_checkpoint_path')} "
+                f"| summary={summary_json}"
+            )
 
 
 if __name__ == "__main__":

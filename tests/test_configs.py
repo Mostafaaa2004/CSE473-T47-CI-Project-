@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+import importlib
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -78,3 +81,30 @@ def test_all_sweep_yamls_and_dry_run():
     )
     for ae_cfg in ("m1_ae_d128.yaml", "m1_ae_d32.yaml", "m1_ae_d512.yaml", "m1_ae_d128_denoise.yaml"):
         assert ae_cfg in proc.stdout
+
+
+def test_notebook_01_autoencoder_valid_json_and_imports():
+    nb_path = PROJECT_ROOT / "notebooks" / "01_autoencoder.ipynb"
+    nb = json.loads(nb_path.read_text(encoding="utf-8"))
+    assert nb["nbformat"] == 4
+    assert len(nb["cells"]) >= 5
+
+    code_sources = [
+        "".join(cell["source"])
+        for cell in nb["cells"]
+        if cell.get("cell_type") == "code"
+    ]
+    full_code = "\n".join(code_sources)
+    assert "src.trainers" not in full_code
+    assert "from src.config" not in full_code
+    assert "configs/sweeps/m1_ae_sweep.yaml" in full_code
+
+    for src in code_sources:
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("src."):
+                mod = importlib.import_module(node.module)
+                for alias in node.names:
+                    assert hasattr(mod, alias.name), (
+                        f"Missing {alias.name} in {node.module} referenced by 01_autoencoder.ipynb"
+                    )
