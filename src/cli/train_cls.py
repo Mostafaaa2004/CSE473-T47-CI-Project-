@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
 
-from src.data.dataset import load_npz_dataset, make_dataloaders
-from src.engine.cls_trainer import ClsTrainer
+from src.data.dataset import ensure_local_npz, load_npz_dataset
+from src.engine.cls_trainer import run_classifier_suite
 from src.engine.factories import build_optimizer, build_scheduler
-from src.engine.tracker import RunTracker
 from src.losses import build_loss
 from src.models.registry import build_model
 from src.utils.config import get_paths, load_config
-from src.utils.seed import set_seed
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -51,44 +51,31 @@ def main(argv: list[str] | None = None) -> None:
         )
         return
 
-    import torch
-
     paths = get_paths(args.data_root)
-    set_seed(int(cfg.get("seed", cfg["splits"]["base_train_seed"])))
-    npz_data = load_npz_dataset(paths["npz_path"])
-    train_cfg = cfg.get("train", {})
-    loaders = make_dataloaders(
-        npz_data,
-        batch_size=int(cfg["trials"][0].get("batch_size", 128)) if cfg.get("trials") else 128,
-        label_mode="100pct",
-        augment_train=bool(train_cfg.get("augment_train", True)),
-        seed=int(cfg.get("seed", cfg["splits"]["base_train_seed"])),
-        num_workers=int(train_cfg.get("num_workers", 2)),
-    )
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = build_model(cfg["model"]).to(device)
-    loss_fn = build_loss(cfg.get("loss", {"type": "cross_entropy"}))
-    opt_cfg = {**cfg.get("optimizer", {"type": "adamw"}), "lr": cfg["trials"][0].get("lr", 1e-3)}
-    optimizer = build_optimizer(model.parameters(), opt_cfg)
-    scheduler = build_scheduler(optimizer, cfg.get("scheduler"))
-    tracker = RunTracker(
-        run_id=cfg["run_id"],
-        task=cfg["task"],
-        config=cfg,
-        runs_dir=paths["runs_dir"] if args.results_root is None else f"{args.results_root}/runs",
+    results_root = Path(args.results_root).expanduser().resolve() if args.results_root else paths["results_dir"]
+    local_npz = ensure_local_npz(paths["npz_path"])
+    npz_data = load_npz_dataset(local_npz)
+
+    report = run_classifier_suite(
+        cfg=cfg,
+        npz_data=npz_data,
+        results_root=results_root,
+        ae_checkpoint=args.ae_checkpoint,
         member=args.member,
     )
-    trainer = ClsTrainer(
-        model=model,
-        loss_fn=loss_fn,
-        optimizer=optimizer,
-        scheduler=scheduler,
-        loaders=loaders,
-        tracker=tracker,
-        cfg=cfg,
-        device=device,
+    best = report["best_100pct"]
+    print(
+        json.dumps(
+            {
+                "run_id": report["run_id"],
+                "best_trial": best["trial_cfg"]["trial_id"],
+                "val_top1_acc": best["val_top1_acc"],
+                "val_macro_f1": best["val_macro_f1"],
+                "summary_10pct": report["summary_10pct"],
+            },
+            indent=2,
+        )
     )
-    trainer.fit()
 
 
 if __name__ == "__main__":
