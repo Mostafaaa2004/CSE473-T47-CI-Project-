@@ -1,10 +1,15 @@
-# Crash-proof atomic checkpointing, resuming, history logging, and trial tracking.
+"""Crash-proof atomic checkpointing, resuming, history logging, SHA-256 registry, and trial tracking."""
+
+from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from src.utils.seed import get_rng_state
 
@@ -14,12 +19,22 @@ try:
 except ImportError:
     torch = None
 
+CHECKPOINT_CSV_FIELDS = [
+    "checkpoint_id",
+    "run_id",
+    "model_type",
+    "split_regime",
+    "seed",
+    "drive_rel_path",
+    "sha256",
+    "val_metric_name",
+    "val_metric_value",
+    "created_utc",
+]
+
 
 def atomic_write_file(target_path, write_fn):
-    """Write to a temp file in the same folder, then swap into target_path atomically.
-
-    If Colab disconnects mid-write, target_path stays untouched instead of corrupting.
-    """
+    """Write to a temp file in the same folder, then swap into target_path atomically."""
     target = Path(target_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp_")
@@ -29,13 +44,77 @@ def atomic_write_file(target_path, write_fn):
         write_fn(tmp_path)
         os.replace(str(tmp_path), str(target))
     finally:
-        # Remove leftover temp file if writing raised an error before os.replace.
         if tmp_path.exists():
             tmp_path.unlink()
 
 
+def sha256_file(path: str | Path) -> str:
+    """Compute a chunked SHA-256 hex digest of a file."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def register_checkpoint(csv_path: str | Path, row_dict: dict[str, Any]) -> dict[str, str]:
+    """Atomically upsert a checkpoint record by ``checkpoint_id`` in ``results/checkpoints.csv``."""
+    path = Path(csv_path)
+    existing_rows: list[dict[str, str]] = []
+    if path.exists():
+        with path.open("r", encoding="utf-8", newline="") as f:
+            reader = csv.DictReader(f)
+            existing_rows = list(reader)
+
+    normalized: dict[str, str] = {field: "" for field in CHECKPOINT_CSV_FIELDS}
+    for field in CHECKPOINT_CSV_FIELDS:
+        if field in row_dict and row_dict[field] is not None:
+            normalized[field] = str(row_dict[field])
+    if not normalized["created_utc"]:
+        normalized["created_utc"] = datetime.now(timezone.utc).isoformat()
+    if not normalized["checkpoint_id"]:
+        raise ValueError("checkpoint_id is required when registering a checkpoint.")
+
+    updated_rows: list[dict[str, str]] = []
+    replaced = False
+    for row in existing_rows:
+        if (row.get("checkpoint_id") or "").strip() == normalized["checkpoint_id"]:
+            updated_rows.append(normalized)
+            replaced = True
+        else:
+            updated_rows.append({k: str(row.get(k, "")) for k in CHECKPOINT_CSV_FIELDS})
+    if not replaced:
+        updated_rows.append(normalized)
+
+    def _write(tmp_path: Path) -> None:
+        with tmp_path.open("w", encoding="utf-8", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=CHECKPOINT_CSV_FIELDS)
+            writer.writeheader()
+            writer.writerows(updated_rows)
+
+    atomic_write_file(path, _write)
+    return normalized
+
+
+def lookup_checkpoint(csv_path: str | Path, checkpoint_id: str) -> dict[str, str] | None:
+    """Look up a checkpoint row by ``checkpoint_id`` in ``results/checkpoints.csv``."""
+    path = Path(csv_path)
+    if not path.exists():
+        return None
+    with path.open("r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            if (row.get("checkpoint_id") or "").strip() == checkpoint_id:
+                return row
+    return None
+
+
+def verify_checkpoint_sha256(ckpt_path: str | Path, expected_sha256: str) -> bool:
+    """Verify a checkpoint file's live SHA-256 matches ``expected_sha256``."""
+    return sha256_file(ckpt_path) == str(expected_sha256).strip()
+
+
 def get_run_paths(run_dir):
-    """Return the standard 4 artifact paths inside one run's folder on Drive."""
+    """Return the standard 4 artifact paths inside one run's folder."""
     run_path = Path(run_dir)
     return {
         "run_dir": run_path,
@@ -50,11 +129,9 @@ def check_run_status(run_dir):
     """Decide on startup whether to skip ('done'), resume ('resume'), or start fresh."""
     paths = get_run_paths(run_dir)
     if paths["done_json"].exists():
-        # Run already finished completely; return saved summary so caller skips retraining.
-        summary = json.loads(paths["done_json"].read_text(encoding="ascii"))
+        summary = json.loads(paths["done_json"].read_text(encoding="utf-8"))
         return "done", summary
     if paths["last_pt"].exists():
-        # Interrupted mid-run; return last.pt path so caller resumes from last saved epoch.
         return "resume", paths["last_pt"]
     return "fresh", None
 
@@ -69,7 +146,6 @@ def save_checkpoint(path, payload):
     _require_torch()
 
     def _write(tmp_path):
-        # Write via an open binary handle so torch.save never alters the temp filename.
         with tmp_path.open("wb") as f:
             torch.save(payload, f)
 
@@ -80,10 +156,8 @@ def load_checkpoint(path):
     """Load a PyTorch checkpoint onto CPU safely across PyTorch 2.x versions."""
     _require_torch()
     try:
-        # PyTorch 2.6+ defaults to weights_only=True, which blocks NumPy RNG state arrays.
         return torch.load(str(path), map_location="cpu", weights_only=False)
     except TypeError:
-        # Older PyTorch releases (<1.13) do not accept the weights_only keyword.
         return torch.load(str(path), map_location="cpu")
 
 
@@ -126,7 +200,7 @@ def write_history_csv(csv_path, history):
     fieldnames = list(history[0].keys())
 
     def _write(tmp_path):
-        with tmp_path.open("w", encoding="ascii", newline="") as f:
+        with tmp_path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(history)
@@ -135,7 +209,7 @@ def write_history_csv(csv_path, history):
 
 
 def save_epoch_state(run_dir, payload, is_best=False):
-    """Save last.pt + history.csv at end of every epoch, and best.pt when VAL improves."""
+    """Save last.pt + history.csv at end of checkpoint interval, and best.pt when VAL improves."""
     paths = get_run_paths(run_dir)
     paths["run_dir"].mkdir(parents=True, exist_ok=True)
     save_checkpoint(paths["last_pt"], payload)
@@ -145,11 +219,11 @@ def save_epoch_state(run_dir, payload, is_best=False):
 
 
 def mark_run_done(run_dir, summary):
-    """Atomically write done.json once all epochs (or early stopping) finish."""
+    """Atomically write done.json once training finishes."""
     paths = get_run_paths(run_dir)
     atomic_write_file(
         paths["done_json"],
-        lambda tmp: tmp.write_text(json.dumps(summary, indent=2), encoding="ascii"),
+        lambda tmp: tmp.write_text(json.dumps(summary, indent=2), encoding="utf-8"),
     )
 
 
@@ -171,7 +245,7 @@ def load_completed_trial_ids(trials_csv_path):
     if not path.exists():
         return set()
     completed = set()
-    with path.open("r", encoding="ascii", newline="") as f:
+    with path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
             tid = (row.get("trial_id") or "").strip()
@@ -187,7 +261,7 @@ def append_trial_row(trials_csv_path, row_dict):
     fieldnames = list(row_dict.keys())
 
     if path.exists():
-        with path.open("r", encoding="ascii", newline="") as f:
+        with path.open("r", encoding="utf-8", newline="") as f:
             reader = csv.DictReader(f)
             if reader.fieldnames:
                 fieldnames = list(reader.fieldnames)
@@ -199,7 +273,7 @@ def append_trial_row(trials_csv_path, row_dict):
     rows.append(row_dict)
 
     def _write(tmp_path):
-        with tmp_path.open("w", encoding="ascii", newline="") as f:
+        with tmp_path.open("w", encoding="utf-8", newline="") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             writer.writerows(rows)

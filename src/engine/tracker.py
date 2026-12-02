@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import torch
+
 from src.utils.checkpoint import atomic_write_file
+
+
+def detect_hardware_info(device: torch.device) -> dict[str, str]:
+    """Return GPU/CPU hardware metadata for run telemetry."""
+    if device.type == "cuda" and torch.cuda.is_available():
+        gpu_name = torch.cuda.get_device_name(device)
+        return {"gpu_name": gpu_name, "hardware": f"{gpu_name} (CUDA)"}
+    cpu_label = platform.processor() or platform.machine() or "unknown"
+    return {"gpu_name": "CPU", "hardware": f"CPU ({cpu_label})"}
 
 
 def _resolve_git_commit(repo_root: Path) -> str:
@@ -67,6 +79,8 @@ class RunTracker:
                 self.json_path.read_text(encoding="utf-8")
             )
             self.record["git_commit"] = _resolve_git_commit(root)
+            self.record.setdefault("history_summary", None)
+            self.record.setdefault("encoder_params", None)
         else:
             self.record = {
                 "run_id": run_id,
@@ -79,6 +93,7 @@ class RunTracker:
                 "gpu_name": "unknown",
                 "hardware": "unknown",
                 "num_params": None,
+                "encoder_params": None,
                 "total_train_time_sec": 0.0,
                 "peak_gpu_mem_mb": 0.0,
                 "inference_ms_per_img": None,
@@ -86,6 +101,7 @@ class RunTracker:
                 "best_checkpoint_sha256": None,
                 "val_metrics": None,
                 "test_metrics": None,
+                "history_summary": None,
                 "error": None,
                 "updated_utc": None,
             }
@@ -98,20 +114,34 @@ class RunTracker:
             lambda tmp: tmp.write_text(json.dumps(self.record, indent=2), encoding="utf-8"),
         )
 
-    def start(self, hardware_info: dict[str, Any] | None = None, num_params: int | None = None) -> None:
+    def start(
+        self,
+        hardware_info: dict[str, Any] | None = None,
+        num_params: int | None = None,
+        encoder_params: int | None = None,
+    ) -> None:
         self.record["status"] = "running"
+        self.record["error"] = None
         if hardware_info:
             self.record.update(hardware_info)
         if num_params is not None:
             self.record["num_params"] = int(num_params)
+        if encoder_params is not None:
+            self.record["encoder_params"] = int(encoder_params)
         self._flush()
 
     def update(self, **fields: Any) -> None:
         self.record.update(fields)
         self._flush()
 
+    def interrupt(self, **fields: Any) -> None:
+        self.record["status"] = "interrupted"
+        self.record.update(fields)
+        self._flush()
+
     def finish(self, **fields: Any) -> None:
         self.record["status"] = "completed"
+        self.record["error"] = None
         self.record.update(fields)
         self._flush()
 
