@@ -57,7 +57,7 @@ class BaseTrainer(ABC):
 
     def _build_extra_metadata(self) -> dict[str, Any]:
         return {
-            "run_id": self.cfg["run_id"],
+            "run_id": self.tracker.run_id,
             "task": self.cfg["task"],
             "model_config": dict(self.cfg["model"]),
             **self.checkpoint_extra,

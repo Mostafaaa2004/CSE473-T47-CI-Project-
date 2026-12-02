@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import json
+from pathlib import Path
 
-from src.data.dataset import load_npz_dataset, make_dataloaders
+from src.data.dataset import ensure_local_npz, load_npz_dataset, make_dataloaders
 from src.engine.ae_trainer import AETrainer
 from src.engine.factories import build_optimizer, build_scheduler
 from src.engine.tracker import RunTracker
@@ -28,40 +30,49 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     cfg = load_config(args.config)
     if args.dry_run:
-        import torch
-
         model = build_model(cfg["model"])
         loss_fn = build_loss(cfg.get("loss", {"type": "ae_mse"}))
         optimizer = build_optimizer(model.parameters(), cfg["optimizer"])
         _ = build_scheduler(optimizer, cfg.get("scheduler"))
-        print(f"[dry-run] AE config '{cfg['run_id']}' valid | model={type(model).__name__} | loss={type(loss_fn).__name__}")
+        print(
+            f"[dry-run] AE config '{cfg['run_id']}' valid | "
+            f"model={type(model).__name__} | loss={type(loss_fn).__name__}"
+        )
         return
 
     import torch
 
     paths = get_paths(args.data_root)
-    results_dir = paths["results_dir"] if args.results_root is None else args.results_root
-    set_seed(int(cfg.get("seed", cfg["splits"]["base_train_seed"])))
-    npz_data = load_npz_dataset(paths["npz_path"])
+    results_root = Path(args.results_root).expanduser().resolve() if args.results_root else paths["results_dir"]
+    seed = int(cfg.get("seed", cfg["splits"]["base_train_seed"]))
+    set_seed(seed)
+
+    local_npz = ensure_local_npz(paths["npz_path"])
+    npz_data = load_npz_dataset(local_npz)
     train_cfg = cfg.get("train", {})
     loaders = make_dataloaders(
         npz_data,
         batch_size=int(train_cfg.get("batch_size", 128)),
         label_mode="100pct",
         augment_train=False,
-        seed=int(cfg.get("seed", cfg["splits"]["base_train_seed"])),
+        seed=seed,
         num_workers=int(train_cfg.get("num_workers", 2)),
     )
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = build_model(cfg["model"]).to(device)
     loss_fn = build_loss(cfg.get("loss", {"type": "ae_mse"}))
     optimizer = build_optimizer(model.parameters(), cfg["optimizer"])
-    scheduler = build_scheduler(optimizer, cfg.get("scheduler"))
+    scheduler = build_scheduler(
+        optimizer, cfg.get("scheduler"), total_steps=int(train_cfg.get("epochs", 40))
+    )
+
+    run_id = str(cfg["run_id"])
     tracker = RunTracker(
-        run_id=cfg["run_id"],
+        run_id=run_id,
         task=cfg["task"],
         config=cfg,
-        runs_dir=paths["runs_dir"] if args.results_root is None else f"{results_dir}/runs",
+        runs_dir=results_root / "runs",
         member=args.member,
     )
     trainer = AETrainer(
@@ -73,8 +84,14 @@ def main(argv: list[str] | None = None) -> None:
         tracker=tracker,
         cfg=cfg,
         device=device,
+        run_dir=results_root / "artifacts" / run_id,
+        checkpoints_csv=results_root / "checkpoints.csv",
+        results_root=results_root,
+        npz_data=npz_data,
+        figures_dir=results_root / "figures",
     )
-    trainer.fit()
+    summary = trainer.fit()
+    print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":
