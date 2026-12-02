@@ -34,7 +34,7 @@ def build_sweep_commands(
 
     commands: list[list[str]] = []
     for cfg_rel in runs:
-        cmd = [sys.executable, "-m", entrypoint, "--config", str(cfg_rel)]
+        cmd = [sys.executable, "-u", "-m", entrypoint, "--config", str(cfg_rel)]
         if data_root:
             cmd.extend(["--data-root", data_root])
         if results_root:

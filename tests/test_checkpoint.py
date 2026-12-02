@@ -16,8 +16,10 @@ from src.data.dataset import make_dataloaders
 from src.engine.ae_trainer import (
     AETrainer,
     run_ae_interrupt_resume_smoke_test,
+    run_ae_sweep,
     summarize_ae_sweep,
 )
+from src.engine.live_viz import LiveAEPlotter, TensorBoardAELogger
 from src.engine.cls_trainer import ClsTrainer, run_classifier_suite
 from src.engine.factories import build_optimizer, measure_inference_time
 from src.engine.tracker import RunTracker
@@ -532,3 +534,242 @@ def test_ae_smoke_test_helper():
     assert res["status"] == "passed"
     assert res["epochs_completed"] == 4
     assert res["grid_size"] == [684, 140]
+
+
+def test_ae_trainer_verbose_progress_output(tmp_path, capsys):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    cfg = _ae_cfg(run_id="verbose_ae", epochs=2, latent_dim=16)
+
+    def _build_trainer() -> AETrainer:
+        loaders = make_dataloaders(npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0)
+        dev = torch.device("cpu")
+        model = build_model(cfg["model"]).to(dev)
+        return AETrainer(
+            model=model,
+            loss_fn=build_loss(cfg["loss"]),
+            optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+            scheduler=None,
+            loaders=loaders,
+            tracker=RunTracker("verbose_ae", "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+            cfg=cfg,
+            device=dev,
+            run_dir=res_root / "artifacts" / "verbose_ae",
+            npz_data=npz_data,
+            verbose=True,
+        )
+
+    _build_trainer().fit()
+    out1 = capsys.readouterr().out
+    assert "Starting ConvAE" in out1
+    assert "Epoch 01/2" in out1
+    assert "Epoch 02/2" in out1
+    assert "train=" in out1
+    assert "val_mse=" in out1
+    assert "ETA " in out1
+
+    _build_trainer().fit()
+    out2 = capsys.readouterr().out
+    assert "Already completed" in out2
+
+
+def test_live_ae_plotter_renders_dashboard_and_multi_run_overlay(tmp_path):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    cfg = _ae_cfg(run_id="live_plot_ae", epochs=2, latent_dim=16)
+    loaders = make_dataloaders(npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0)
+    dev = torch.device("cpu")
+    model = build_model(cfg["model"]).to(dev)
+
+    class _DummyHandle:
+        def __init__(self) -> None:
+            self.updates = 0
+
+        def update(self, _fig) -> None:
+            self.updates += 1
+
+    handle = _DummyHandle()
+    display_calls = 0
+
+    def _dummy_display(_fig, display_id: bool = False):
+        nonlocal display_calls
+        assert display_id is True
+        display_calls += 1
+        return handle
+
+    plotter = LiveAEPlotter(recon_every=2, display_fn=_dummy_display, enabled=True)
+    plotter.register_completed_run(
+        "prev_ae",
+        [
+            {"epoch": 1, "train_loss": 0.08, "val_mse": 0.07, "active_units": 12},
+            {"epoch": 2, "train_loss": 0.05, "val_mse": 0.04, "active_units": 14},
+        ],
+        latent_dim=16,
+    )
+
+    was_training_inside_step: list[bool] = []
+    trainer = AETrainer(
+        model=model,
+        loss_fn=build_loss(cfg["loss"]),
+        optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+        scheduler=None,
+        loaders=loaders,
+        tracker=RunTracker("live_plot_ae", "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+        cfg=cfg,
+        device=dev,
+        run_dir=res_root / "artifacts" / "live_plot_ae",
+        npz_data=npz_data,
+        verbose=False,
+        on_epoch_end=plotter.on_epoch_end,
+    )
+    orig_step = trainer.train_step
+
+    def _wrapped_step(batch):
+        was_training_inside_step.append(bool(trainer.model.training))
+        return orig_step(batch)
+
+    trainer.train_step = _wrapped_step  # type: ignore[method-assign]
+    trainer.fit()
+
+    assert display_calls == 1
+    assert handle.updates == 1
+    assert "live_plot_ae" in plotter.completed_histories
+    assert len(plotter.completed_histories["live_plot_ae"]) == 2
+    assert all(was_training_inside_step)
+
+
+def test_tensorboard_logger_noop_and_mock_writer(tmp_path):
+    npz_data = _make_synthetic_npz()
+    loaders = make_dataloaders(npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0)
+    dev = torch.device("cpu")
+    model = build_model({"type": "conv_ae", "encoder_channels": [8, 16, 32, 64], "latent_dim": 16}).to(dev)
+
+    # Graceful no-op when tensorboard is absent from environment (or works if installed).
+    noop_logger = TensorBoardAELogger(tmp_path / "tb_noop", recon_every=1)
+    event = {
+        "run_id": "tb_ae",
+        "epoch": 1,
+        "epochs": 2,
+        "train_loss": 0.05,
+        "val_mse": 0.04,
+        "best_val_mse": 0.04,
+        "active_units": 12,
+        "latent_dim": 16,
+        "peak_gpu_mb": 0.0,
+        "model": model,
+        "npz_data": npz_data,
+        "val_loader": loaders["val"],
+        "device": dev,
+    }
+    noop_logger.on_epoch_end(event)
+    noop_logger.close()
+
+    # Mock writer verifies scalar and image logging contracts.
+    class _MockWriter:
+        def __init__(self) -> None:
+            self.scalars: list[tuple[str, float, int]] = []
+            self.images: list[tuple[str, tuple[int, ...], int]] = []
+            self.flushed = 0
+            self.closed = False
+
+        def add_scalar(self, tag: str, value: float, global_step: int) -> None:
+            self.scalars.append((tag, float(value), int(global_step)))
+
+        def add_image(self, tag: str, img_tensor, global_step: int) -> None:
+            self.images.append((tag, tuple(img_tensor.shape), int(global_step)))
+
+        def flush(self) -> None:
+            self.flushed += 1
+
+        def close(self) -> None:
+            self.closed = True
+
+    mock_writer = _MockWriter()
+    logger = TensorBoardAELogger(tmp_path / "tb_mock", recon_every=1, writer=mock_writer)
+    model.train()
+    logger.on_epoch_end(event)
+    assert model.training is True
+    scalar_tags = {tag for tag, _val, _step in mock_writer.scalars}
+    assert {"loss/train", "loss/val_mse", "latent/active_units", "latent/active_unit_ratio"}.issubset(
+        scalar_tags
+    )
+    assert len(mock_writer.images) == 1
+    assert mock_writer.images[0][0] == "recon/val_10class"
+    assert mock_writer.images[0][1] == (3, 140, 684)
+    assert mock_writer.flushed == 1
+    logger.close()
+    assert mock_writer.closed is True
+
+
+def test_run_ae_sweep_end_to_end_with_resume(tmp_path):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    cfg_paths = []
+    for rid, ldim in [("sweep_d16", 16), ("sweep_d32", 32)]:
+        cfg_path = tmp_path / f"{rid}.yaml"
+        cfg_path.write_text(
+            yaml.safe_dump(
+                {
+                    "run_id": rid,
+                    "task": "ae",
+                    "seed": 47,
+                    "model": {
+                        "type": "conv_ae",
+                        "encoder_channels": [8, 16, 32, 64],
+                        "latent_dim": ldim,
+                    },
+                    "loss": {"type": "ae_mse"},
+                    "optimizer": {"type": "adam", "lr": 1e-3},
+                    "scheduler": {"type": "none"},
+                    "train": {"epochs": 1, "batch_size": 16, "noise_std": 0.0, "num_workers": 0},
+                }
+            ),
+            encoding="utf-8",
+        )
+        cfg_paths.append(str(cfg_path))
+
+    sweep_path = tmp_path / "ae_sweep.yaml"
+    sweep_path.write_text(
+        yaml.safe_dump(
+            {
+                "sweep_id": "mini_ae_sweep",
+                "entrypoint": "src.cli.train_ae",
+                "runs": cfg_paths,
+                "selection": {
+                    "metric": "val_mse",
+                    "allowed_metrics": ["val_mse", "manual_run_id"],
+                    "manual_run_id": None,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    sum1 = run_ae_sweep(
+        sweep_path=sweep_path,
+        npz_data=npz_data,
+        results_root=res_root,
+        member="tester",
+        device=torch.device("cpu"),
+        verbose=False,
+        live_plot=False,
+        enable_tensorboard=False,
+    )
+    assert sum1["num_runs"] == 2
+    assert (res_root / "artifacts" / "mini_ae_sweep" / "mini_ae_sweep_summary.json").exists()
+    assert (res_root / "artifacts" / "sweep_d16" / "done.json").exists()
+    assert (res_root / "artifacts" / "sweep_d32" / "done.json").exists()
+
+    # Re-running skips completed runs cleanly and returns identical winner.
+    sum2 = run_ae_sweep(
+        sweep_path=sweep_path,
+        npz_data=npz_data,
+        results_root=res_root,
+        member="tester",
+        device=torch.device("cpu"),
+        verbose=False,
+        live_plot=False,
+        enable_tensorboard=False,
+    )
+    assert sum2["winner"]["run_id"] == sum1["winner"]["run_id"]
+    assert sum2["winner"]["best_val_mse"] == sum1["winner"]["best_val_mse"]
