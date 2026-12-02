@@ -8,13 +8,18 @@ from pathlib import Path
 import numpy as np
 import pytest
 import torch
+import yaml
 from PIL import Image
 
 from src.cli.evaluate import evaluate_checkpoint
 from src.data.dataset import make_dataloaders
-from src.engine.ae_trainer import AETrainer
+from src.engine.ae_trainer import (
+    AETrainer,
+    run_ae_interrupt_resume_smoke_test,
+    summarize_ae_sweep,
+)
 from src.engine.cls_trainer import ClsTrainer, run_classifier_suite
-from src.engine.factories import build_optimizer
+from src.engine.factories import build_optimizer, measure_inference_time
 from src.engine.tracker import RunTracker
 from src.losses import build_loss
 from src.models.registry import build_model
@@ -299,3 +304,231 @@ def test_tracker_records_failed_run(tmp_path):
     run_json = json.loads((res_root / "runs" / "failing_ae.json").read_text(encoding="utf-8"))
     assert run_json["status"] == "failed"
     assert "simulated OOM" in run_json["error"]
+
+
+def test_ae_evaluate_val_single_encoder_pass(tmp_path):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    cfg = _ae_cfg(run_id="single_pass_ae", epochs=1, latent_dim=16)
+    loaders = make_dataloaders(npz_data, batch_size=4, augment_train=False, seed=47, num_workers=0)
+    dev = torch.device("cpu")
+    model = build_model(cfg["model"]).to(dev)
+    encode_calls = 0
+    orig_encode = model.encode
+
+    def _counting_encode(x):
+        nonlocal encode_calls
+        encode_calls += 1
+        return orig_encode(x)
+
+    model.encode = _counting_encode  # type: ignore[method-assign]
+    trainer = AETrainer(
+        model=model,
+        loss_fn=build_loss(cfg["loss"]),
+        optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+        scheduler=None,
+        loaders=loaders,
+        tracker=RunTracker("single_pass_ae", "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+        cfg=cfg,
+        device=dev,
+        run_dir=res_root / "artifacts" / "single_pass_ae",
+    )
+    stats = trainer.evaluate_val()
+    assert encode_calls == len(loaders["val"])
+    assert stats["latent_dim"] == 16
+
+
+def test_ae_resume_preserves_dataloader_shuffle_order(tmp_path):
+    npz_data = _make_synthetic_npz()
+
+    def _run_sequence(res_root: Path, interrupt_at: int | None) -> list[list[float]]:
+        cfg = _ae_cfg(run_id="shuffle_ae", epochs=4, latent_dim=16)
+        run_dir = res_root / "artifacts" / "shuffle_ae"
+        observed_batches: list[list[float]] = []
+
+        def _make_trainer() -> AETrainer:
+            set_seed(47)
+            loaders = make_dataloaders(npz_data, batch_size=10, augment_train=False, seed=47, num_workers=0)
+            dev = torch.device("cpu")
+            model = build_model(cfg["model"]).to(dev)
+            trainer = AETrainer(
+                model=model,
+                loss_fn=build_loss(cfg["loss"]),
+                optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+                scheduler=None,
+                loaders=loaders,
+                tracker=RunTracker("shuffle_ae", "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+                cfg=cfg,
+                device=dev,
+                run_dir=run_dir,
+            )
+            orig_step = trainer.train_step
+
+            def _recording_step(batch):
+                xb = batch[0]
+                observed_batches.append([float(xb[i].mean().item()) for i in range(xb.shape[0])])
+                return orig_step(batch)
+
+            trainer.train_step = _recording_step  # type: ignore[method-assign]
+            return trainer
+
+        if interrupt_at is not None:
+            _make_trainer().fit(stop_after_epoch=interrupt_at)
+        _make_trainer().fit()
+        return observed_batches
+
+    uninterrupted = _run_sequence(tmp_path / "full", interrupt_at=None)
+    resumed = _run_sequence(tmp_path / "resumed", interrupt_at=2)
+    assert len(uninterrupted) == len(resumed) == 16  # 40 train samples / batch_size 10 * 4 epochs
+    # Epoch 1 != Epoch 3 (not replaying epoch 1's shuffle order), and resumed epochs 3..4 match uninterrupted.
+    assert resumed[8:12] != resumed[0:4]
+    assert resumed[8:] == uninterrupted[8:]
+
+
+def test_base_trainer_skips_best_pt_on_nan_val_loss(tmp_path):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    cfg = _ae_cfg(run_id="nan_ae", epochs=1, latent_dim=16)
+    loaders = make_dataloaders(npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0)
+    dev = torch.device("cpu")
+    model = build_model(cfg["model"]).to(dev)
+    run_dir = res_root / "artifacts" / "nan_ae"
+    trainer = AETrainer(
+        model=model,
+        loss_fn=build_loss(cfg["loss"]),
+        optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+        scheduler=None,
+        loaders=loaders,
+        tracker=RunTracker("nan_ae", "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+        cfg=cfg,
+        device=dev,
+        run_dir=run_dir,
+    )
+    trainer.evaluate_val = lambda: {  # type: ignore[method-assign]
+        "val_mse": float("nan"),
+        "val_loss": float("nan"),
+        "active_units": 0,
+        "latent_dim": 16,
+        "active_unit_ratio": 0.0,
+    }
+    trainer.fit()
+    rpaths = get_run_paths(run_dir)
+    assert rpaths["last_pt"].exists()
+    assert not rpaths["best_pt"].exists()
+
+
+def test_ae_keyboard_interrupt_marks_interrupted(tmp_path):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    cfg = _ae_cfg(run_id="kb_ae", epochs=2, latent_dim=16)
+    loaders = make_dataloaders(npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0)
+    dev = torch.device("cpu")
+    model = build_model(cfg["model"]).to(dev)
+    trainer = AETrainer(
+        model=model,
+        loss_fn=build_loss(cfg["loss"]),
+        optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+        scheduler=None,
+        loaders=loaders,
+        tracker=RunTracker("kb_ae", "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+        cfg=cfg,
+        device=dev,
+        run_dir=res_root / "artifacts" / "kb_ae",
+    )
+
+    def _interrupt(_batch):
+        raise KeyboardInterrupt()
+
+    trainer.train_step = _interrupt  # type: ignore[method-assign]
+    with pytest.raises(KeyboardInterrupt):
+        trainer.fit()
+
+    run_json = json.loads((res_root / "runs" / "kb_ae.json").read_text(encoding="utf-8"))
+    assert run_json["status"] == "interrupted"
+
+
+def test_measure_inference_time_single_batch_loader():
+    model = build_model({"type": "conv_ae", "encoder_channels": [8, 16, 32, 64], "latent_dim": 16})
+    ds = torch.utils.data.TensorDataset(torch.rand(6, 3, 64, 64), torch.zeros(6, dtype=torch.long))
+    loader = torch.utils.data.DataLoader(ds, batch_size=6, shuffle=False)
+    stats = measure_inference_time(model, loader, torch.device("cpu"), warmup_batches=2)
+    assert stats["num_images"] == 6
+    assert stats["ms_per_image"] > 0.0
+
+
+def test_summarize_ae_sweep_val_mse_and_manual_override(tmp_path):
+    npz_data = _make_synthetic_npz()
+    res_root = tmp_path / "results"
+    dev = torch.device("cpu")
+
+    run_cfgs = [
+        ("m1_ae_d32", 32, tmp_path / "ae_d32.yaml"),
+        ("m1_ae_d128", 128, tmp_path / "ae_d128.yaml"),
+    ]
+    for rid, ldim, cfg_path in run_cfgs:
+        raw_cfg = {
+            "run_id": rid,
+            "task": "ae",
+            "seed": 47,
+            "model": {"type": "conv_ae", "encoder_channels": [8, 16, 32, 64], "latent_dim": ldim},
+            "loss": {"type": "ae_mse"},
+            "optimizer": {"type": "adam", "lr": 1e-3},
+            "scheduler": {"type": "none"},
+            "train": {"epochs": 1, "batch_size": 16, "noise_std": 0.0, "num_workers": 0},
+        }
+        cfg_path.write_text(yaml.safe_dump(raw_cfg), encoding="utf-8")
+        cfg = deep_merge(load_base_config(), raw_cfg)
+        loaders = make_dataloaders(npz_data, batch_size=16, augment_train=False, seed=47, num_workers=0)
+        model = build_model(cfg["model"]).to(dev)
+        AETrainer(
+            model=model,
+            loss_fn=build_loss(cfg["loss"]),
+            optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
+            scheduler=None,
+            loaders=loaders,
+            tracker=RunTracker(rid, "ae", cfg, runs_dir=res_root / "runs", member="tester"),
+            cfg=cfg,
+            device=dev,
+            run_dir=res_root / "artifacts" / rid,
+            checkpoints_csv=res_root / "checkpoints.csv",
+            results_root=res_root,
+            npz_data=npz_data,
+        ).fit()
+
+    sweep_path = tmp_path / "ae_sweep.yaml"
+    sweep_obj = {
+        "sweep_id": "test_ae_sweep",
+        "entrypoint": "src.cli.train_ae",
+        "runs": [str(run_cfgs[0][2]), str(run_cfgs[1][2])],
+        "selection": {
+            "metric": "val_mse",
+            "allowed_metrics": ["val_mse", "val_probe_macro_f1", "manual_run_id"],
+            "manual_run_id": None,
+        },
+    }
+    sweep_path.write_text(yaml.safe_dump(sweep_obj), encoding="utf-8")
+
+    summary = summarize_ae_sweep(sweep_path, res_root)
+    assert summary["num_runs"] == 2
+    assert summary["selection_metric"] == "val_mse"
+    expected_best = min(summary["runs"], key=lambda r: r["best_val_mse"])["run_id"]
+    assert summary["winner"]["run_id"] == expected_best
+    assert (res_root / "artifacts" / "test_ae_sweep" / "test_ae_sweep_summary.json").exists()
+
+    sweep_obj["selection"]["metric"] = "manual_run_id"
+    sweep_obj["selection"]["manual_run_id"] = "m1_ae_d32"
+    sweep_path.write_text(yaml.safe_dump(sweep_obj), encoding="utf-8")
+    manual_summary = summarize_ae_sweep(sweep_path, res_root)
+    assert manual_summary["winner"]["run_id"] == "m1_ae_d32"
+
+    sweep_obj["selection"]["metric"] = "val_probe_macro_f1"
+    sweep_path.write_text(yaml.safe_dump(sweep_obj), encoding="utf-8")
+    with pytest.raises(ValueError, match="probe_scores"):
+        summarize_ae_sweep(sweep_path, res_root)
+
+
+def test_ae_smoke_test_helper():
+    res = run_ae_interrupt_resume_smoke_test(device=torch.device("cpu"))
+    assert res["status"] == "passed"
+    assert res["epochs_completed"] == 4
+    assert res["grid_size"] == [684, 140]

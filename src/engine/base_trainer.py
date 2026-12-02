@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,14 @@ class BaseTrainer(ABC):
         self.checkpoint_extra = dict(checkpoint_extra) if checkpoint_extra else {}
         self.results_root = Path(results_root) if results_root is not None else None
 
+    def _relative_to_results(self, path: Path) -> str:
+        if self.results_root is not None:
+            try:
+                return str(path.resolve().relative_to(self.results_root.resolve()))
+            except ValueError:
+                return str(path)
+        return str(path)
+
     def _build_extra_metadata(self) -> dict[str, Any]:
         return {
             "run_id": self.tracker.run_id,
@@ -98,6 +107,11 @@ class BaseTrainer(ABC):
                 "prev_peak_gpu_bytes": int(ckpt["peak_gpu_mem_bytes"]),
             }
             set_rng_state(ckpt.get("rng_state"))
+            train_loader = self.loaders.get("train")
+            gen = getattr(train_loader, "generator", None)
+            gen_state = ckpt.get("train_loader_generator_state")
+            if gen is not None and gen_state is not None:
+                gen.set_state(gen_state)
 
         encoder_params = (
             count_parameters(self.model.encoder) if hasattr(self.model, "encoder") else None
@@ -121,9 +135,10 @@ class BaseTrainer(ABC):
         is_best: bool,
     ) -> int:
         """Persist ``last.pt``, ``history.csv``, optional ``best.pt``, and update ``RunTracker``."""
-        peak_gpu_bytes = update_peak_gpu_bytes(prev_peak_gpu_bytes)
+        peak_gpu_bytes = update_peak_gpu_bytes(prev_peak_gpu_bytes, device=self.device)
         run_paths = get_run_paths(self.run_dir)
-        save_best = bool(is_best or not run_paths["best_pt"].exists())
+        is_finite_best = math.isfinite(float(best_val))
+        save_best = bool(is_finite_best and (is_best or not run_paths["best_pt"].exists()))
 
         payload = build_checkpoint_payload(
             model=self.model,
@@ -138,6 +153,10 @@ class BaseTrainer(ABC):
             scheduler=self.scheduler,
             extra=self._build_extra_metadata(),
         )
+        train_loader = self.loaders.get("train")
+        gen = getattr(train_loader, "generator", None)
+        if gen is not None:
+            payload["train_loader_generator_state"] = gen.get_state()
         save_epoch_state(self.run_dir, payload, is_best=save_best)
 
         latest = history[-1] if history else None
@@ -169,13 +188,9 @@ class BaseTrainer(ABC):
 
         digest = sha256_file(best_pt)
         if self.checkpoints_csv is not None:
-            rel_path = str(best_pt)
-            if self.results_root is not None:
-                try:
-                    rel_path = str(best_pt.resolve().relative_to(self.results_root.resolve()))
-                except ValueError:
-                    rel_path = str(best_pt)
-            ckpt_id = checkpoint_id or f"{self.cfg['run_id']}_{split_regime}_seed{self.cfg.get('seed', 47)}"
+            rel_path = self._relative_to_results(best_pt)
+            seed_val = self.cfg.get("seed", self.cfg["splits"]["base_train_seed"])
+            ckpt_id = checkpoint_id or f"{self.cfg['run_id']}_{split_regime}_seed{seed_val}"
             register_checkpoint(
                 self.checkpoints_csv,
                 {
@@ -183,7 +198,7 @@ class BaseTrainer(ABC):
                     "run_id": self.tracker.run_id,
                     "model_type": self.cfg["model"]["type"],
                     "split_regime": split_regime,
-                    "seed": self.cfg.get("seed", self.cfg["splits"]["base_train_seed"]),
+                    "seed": seed_val,
                     "drive_rel_path": rel_path,
                     "sha256": digest,
                     "val_metric_name": val_metric_name,

@@ -148,6 +148,11 @@ def save_checkpoint(path, payload):
     def _write(tmp_path):
         with tmp_path.open("wb") as f:
             torch.save(payload, f)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
 
     atomic_write_file(path, _write)
 
@@ -227,16 +232,18 @@ def mark_run_done(run_dir, summary):
     )
 
 
-def get_current_peak_gpu_bytes():
+def get_current_peak_gpu_bytes(device=None):
     """Return peak GPU memory allocated in bytes during this session (0 on CPU)."""
-    if torch is not None and torch.cuda.is_available():
-        return int(torch.cuda.max_memory_allocated())
-    return 0
+    if torch is None or not torch.cuda.is_available():
+        return 0
+    if device is not None and getattr(device, "type", None) != "cuda":
+        return 0
+    return int(torch.cuda.max_memory_allocated(device))
 
 
-def update_peak_gpu_bytes(prev_peak_bytes=0):
+def update_peak_gpu_bytes(prev_peak_bytes=0, device=None):
     """Keep the running maximum of peak GPU memory across crash/resume sessions."""
-    return max(int(prev_peak_bytes), get_current_peak_gpu_bytes())
+    return max(int(prev_peak_bytes), get_current_peak_gpu_bytes(device=device))
 
 
 def load_completed_trial_ids(trials_csv_path):

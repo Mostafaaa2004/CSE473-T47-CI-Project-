@@ -94,15 +94,20 @@ def measure_inference_time(
     elapsed_sec = 0.0
 
     with torch.no_grad():
-        for batch_idx, batch in enumerate(loader):
+        first_batch = next(iter(loader), None)
+        if first_batch is None:
+            return {"total_sec": 0.0, "ms_per_image": 0.0, "num_images": 0}
+
+        first_xb = first_batch[0] if isinstance(first_batch, (tuple, list)) else first_batch
+        first_xb = first_xb.to(device, non_blocking=True)
+        for _ in range(max(0, int(warmup_batches))):
+            _ = model(first_xb)
+            if device.type == "cuda":
+                torch.cuda.synchronize()
+
+        for batch in loader:
             xb = batch[0] if isinstance(batch, (tuple, list)) else batch
             xb = xb.to(device, non_blocking=True)
-
-            if batch_idx < warmup_batches:
-                _ = model(xb)
-                if device.type == "cuda":
-                    torch.cuda.synchronize()
-                continue
 
             if device.type == "cuda":
                 torch.cuda.synchronize()

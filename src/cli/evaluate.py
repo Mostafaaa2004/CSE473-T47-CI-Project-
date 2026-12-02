@@ -14,6 +14,7 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, TensorDataset
 
 from src.data.dataset import ImageNet10Dataset, ensure_local_npz, load_npz_dataset
+from src.engine.ae_trainer import _extract_latents_from_outputs
 from src.engine.cls_trainer import _encode_split
 from src.engine.factories import measure_inference_time
 from src.models.autoencoder import BaseAutoencoder, count_parameters
@@ -174,7 +175,9 @@ def evaluate_checkpoint(
                 out = model(xb)
                 total_se += float(mse_sum(out["x_recon"], xb).item())
                 total_elems += int(xb.numel())
-                latents.append(model.extract_features(xb).detach().cpu().numpy())
+                latents.append(
+                    _extract_latents_from_outputs(model, out, xb).detach().cpu().numpy()
+                )
         mse = total_se / float(max(1, total_elems))
         z_all = np.concatenate(latents, axis=0)
         threshold = float(base_cfg["protocol"]["active_unit_var_threshold"])
