@@ -32,6 +32,89 @@ from src.utils.checkpoint import (
 from src.utils.metrics import evaluate_classification_metrics, summarize_repeats
 from src.utils.seed import set_seed
 
+try:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ImportError:
+    plt = None
+
+
+def _save_cls_curves_png(history: list[dict[str, Any]], out_path: Path, title: str) -> Path | None:
+    """Save Train/Val loss and Val Top-1/Macro-F1 curves versus global step."""
+    if plt is None or not history:
+        return None
+    steps = [int(h["global_step"]) for h in history]
+    tr_loss = [float(h["train_loss"]) for h in history]
+    va_loss = [float(h["val_loss"]) for h in history]
+    va_acc = [float(h["val_top1_acc"]) for h in history]
+    va_f1 = [float(h["val_macro_f1"]) for h in history]
+
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
+    axes[0].plot(steps, tr_loss, label="Train Loss", marker="o", markersize=3)
+    axes[0].plot(steps, va_loss, label="VAL Loss", marker="s", markersize=3)
+    axes[0].set_title(f"{title} — Loss")
+    axes[0].set_xlabel("Global Step")
+    axes[0].set_ylabel("Cross-Entropy Loss")
+    axes[0].grid(True, alpha=0.3)
+    axes[0].legend()
+
+    axes[1].plot(steps, va_acc, label="VAL Top-1 Acc", marker="o", markersize=3)
+    axes[1].plot(steps, va_f1, label="VAL Macro-F1", marker="s", markersize=3)
+    axes[1].set_title(f"{title} — VAL Accuracy & Macro-F1")
+    axes[1].set_xlabel("Global Step")
+    axes[1].set_ylabel("Score")
+    axes[1].set_ylim(0.0, 1.02)
+    axes[1].grid(True, alpha=0.3)
+    axes[1].legend()
+
+    fig.tight_layout()
+    atomic_write_file(out_path, lambda tmp: fig.savefig(tmp, dpi=150, format="png"))
+    plt.close(fig)
+    return out_path
+
+
+def _save_trials_comparison_png(
+    trial_summaries: list[dict[str, Any]],
+    out_path: Path,
+    suite_id: str,
+) -> Path | None:
+    """Save a bar chart comparing all 100%-label hyperparameter trials on VAL metrics."""
+    if plt is None or not trial_summaries:
+        return None
+    labels = []
+    f1s = []
+    accs = []
+    for s in trial_summaries:
+        tcfg = s.get("trial_cfg", {})
+        tid = str(tcfg.get("trial_id", s.get("run_id", "?")))
+        stem = tcfg.get("stem_mode")
+        labels.append(f"{tid}\n({stem})" if stem else tid)
+        f1s.append(float(s["val_macro_f1"]))
+        accs.append(float(s["val_top1_acc"]))
+
+    x = np.arange(len(labels))
+    width = 0.36
+    fig, ax = plt.subplots(figsize=(max(8.0, len(labels) * 1.15), 4.5))
+    ax.bar(x - width / 2, accs, width, label="VAL Top-1 Acc")
+    ax.bar(x + width / 2, f1s, width, label="VAL Macro-F1")
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=9)
+    ax.set_ylim(0.0, 1.05)
+    ax.set_ylabel("Score")
+    ax.set_title(f"{suite_id} — 100%-Label Trial Comparison (VAL)")
+    ax.grid(True, axis="y", alpha=0.3)
+    ax.legend()
+    for i, (a, f) in enumerate(zip(accs, f1s)):
+        ax.text(i - width / 2, a + 0.01, f"{a:.3f}", ha="center", va="bottom", fontsize=7.5)
+        ax.text(i + width / 2, f + 0.01, f"{f:.3f}", ha="center", va="bottom", fontsize=7.5)
+
+    fig.tight_layout()
+    atomic_write_file(out_path, lambda tmp: fig.savefig(tmp, dpi=150, format="png"))
+    plt.close(fig)
+    return out_path
+
 
 def _encode_split(
     ae_model: torch.nn.Module,
@@ -283,6 +366,15 @@ class ClsTrainer(BaseTrainer):
                             prev_peak_gpu_bytes=prev_peak_gpu_bytes,
                             is_best=is_best,
                         )
+                        star = " *" if is_best else ""
+                        print(
+                            f"[{run_id}] step {global_step:>4d}/{max_steps} (ep {epoch:>2d}) "
+                            f"| tr_loss={train_loss:.4f} | val_loss={val_stats['val_loss']:.4f} "
+                            f"| val_acc={val_stats['val_top1_acc']:.4f} "
+                            f"| val_f1={val_stats['val_macro_f1']:.4f} "
+                            f"| pat={no_improve_evals}/{patience_evals}{star}",
+                            flush=True,
+                        )
                         tr_loss_sum = 0.0
                         tr_n = 0
 
@@ -322,10 +414,12 @@ class ClsTrainer(BaseTrainer):
                 best_pt_path = str(best_pt) if best_pt is not None else None
                 best_sha = sha256_file(best_pt) if best_pt is not None and best_pt.exists() else None
 
+            curves_path = _save_cls_curves_png(history, self.run_dir / "curves.png", title=run_id)
             summary = {
                 "run_id": run_id,
                 "task": self.cfg["task"],
                 "model_type": self.cfg["model"]["type"],
+                "input_size": int(getattr(self.model, "input_size", self.cfg["dataset"]["image_size"])),
                 "split_regime": split_regime,
                 "seed": int(self.cfg.get("seed", self.cfg["splits"]["base_train_seed"])),
                 "num_params": int(count_parameters(self.model)),
@@ -339,6 +433,7 @@ class ClsTrainer(BaseTrainer):
                 "val_metrics": final_val,
                 "best_checkpoint_path": best_pt_path,
                 "best_checkpoint_sha256": best_sha,
+                "curves_png": str(curves_path) if curves_path is not None else None,
             }
             mark_run_done(self.run_dir, summary)
             self.tracker.finish(
@@ -660,6 +755,11 @@ def run_classifier_suite(
             "num_params": int(best_100["num_params"]),
         }
 
+    trials_chart = _save_trials_comparison_png(
+        trial_summaries,
+        suite_dir / f"{suite_id}_trials_comparison.png",
+        suite_id=suite_id,
+    )
     report = {
         "run_id": suite_id,
         "task": cfg["task"],
@@ -669,6 +769,7 @@ def run_classifier_suite(
         "all_trials_100pct": trial_summaries,
         "runs_10pct": runs_10pct,
         "summary_10pct": summary_10pct,
+        "trials_comparison_png": str(trials_chart) if trials_chart is not None else None,
     }
     atomic_write_file(
         suite_dir / f"{suite_id}_summary.json",

@@ -71,6 +71,7 @@ def _build_resnet18(cfg: dict[str, Any]) -> ResNet18Classifier:
         dropout=float(cfg.get("dropout", 0.2)),
         num_classes=int(cfg.get("num_classes", _DEFAULT_NUM_CLASSES)),
         pretrained=bool(cfg.get("pretrained", True)),
+        input_size=int(cfg.get("input_size", _DEFAULT_IMAGE_SIZE)),
     )
 
 

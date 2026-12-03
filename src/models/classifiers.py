@@ -132,9 +132,12 @@ class ResNet18Classifier(nn.Module):
         dropout: float = 0.2,
         num_classes: int = _DEFAULT_NUM_CLASSES,
         pretrained: bool = True,
+        input_size: int = 64,
     ) -> None:
         super().__init__()
         self.stem_mode = stem_mode
+        self.pretrained = bool(pretrained)
+        self.input_size = int(input_size)
 
         if pretrained:
             try:
@@ -172,11 +175,40 @@ class ResNet18Classifier(nn.Module):
         return self.backbone(x_norm)
 
     def parameter_groups(self, base_lr: float, backbone_lr_scale: float = 1.0) -> list[dict]:
-        """Allow optional lower LR on pretrained ResNet layers vs. fresh fc head."""
-        head_params = list(self.backbone.fc.parameters())
-        head_ids = {id(p) for p in head_params}
-        body_params = [p for p in self.backbone.parameters() if id(p) not in head_ids]
+        """Separate pretrained layers (scaled LR) from freshly initialized layers (base LR).
+
+        In ``small_64`` mode, ``conv1`` is randomly initialized from scratch and therefore
+        receives ``base_lr`` alongside ``fc`` rather than being throttled by ``backbone_lr_scale``.
+        """
+        fresh_params = list(self.backbone.fc.parameters())
+        if self.stem_mode == "small_64":
+            fresh_params.extend(self.backbone.conv1.parameters())
+        fresh_ids = {id(p) for p in fresh_params}
+        pretrained_params = [p for p in self.backbone.parameters() if id(p) not in fresh_ids]
         return [
-            {"params": body_params, "lr": float(base_lr) * float(backbone_lr_scale)},
-            {"params": head_params, "lr": float(base_lr)},
+            {"params": pretrained_params, "lr": float(base_lr) * float(backbone_lr_scale)},
+            {"params": fresh_params, "lr": float(base_lr)},
         ]
+
+    def layer_provenance(self) -> dict[str, object]:
+        """Return a structured summary of pretrained vs. from-scratch modules for reporting."""
+        if not self.pretrained:
+            return {
+                "input_size": self.input_size,
+                "stem_mode": self.stem_mode,
+                "pretrained_modules": [],
+                "scratch_modules": ["conv1", "bn1", "layer1", "layer2", "layer3", "layer4", "fc"],
+            }
+        if self.stem_mode == "small_64":
+            return {
+                "input_size": self.input_size,
+                "stem_mode": self.stem_mode,
+                "pretrained_modules": ["bn1", "layer1", "layer2", "layer3", "layer4"],
+                "scratch_modules": ["conv1 (3x3 stride-1)", "fc"],
+            }
+        return {
+            "input_size": self.input_size,
+            "stem_mode": self.stem_mode,
+            "pretrained_modules": ["conv1 (7x7 stride-2)", "bn1", "layer1", "layer2", "layer3", "layer4"],
+            "scratch_modules": ["fc"],
+        }
