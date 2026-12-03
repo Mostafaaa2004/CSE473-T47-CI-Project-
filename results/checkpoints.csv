@@ -1,1 +1,2 @@
 checkpoint_id,run_id,model_type,split_regime,seed,drive_rel_path,sha256,val_metric_name,val_metric_value,created_utc
+m1_cls_resnet18_100pct_seed47,m1_cls_resnet18_rn_t06,resnet18,100pct,47,artifacts/m1_cls_resnet18/trials_100pct/rn_t06/best.pt,2180a3cd3dd241f3a488b5c571ee6e0534037416183ae467637ec8187e9de140,val_macro_f1,0.88837,2026-12-03T23:40:44.938085+00:00
