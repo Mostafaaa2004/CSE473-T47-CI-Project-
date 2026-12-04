@@ -206,7 +206,7 @@
   "peak_gpu_mem_mb": 2519.38,
   "inference_ms_per_img": 0.960394,
   "best_checkpoint_path": "results\\artifacts\\m1_cls_resnet18\\trials_100pct\\rn_t06\\best.pt",
-  "best_checkpoint_sha256": "2180a3cd3dd241f3a488b5c571ee6e0534037416183ae467637ec8187e9de140",
+  "best_checkpoint_sha256": "de878da3979200d0ea2a170a995677316ff05053bef73d7e11fe107aec8f646a",
   "val_metrics": {
     "val_loss": 0.30244053714122515,
     "val_top1_acc": 0.8893219017926735,

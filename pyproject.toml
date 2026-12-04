@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "madgan"
+version = "0.1.0"
+description = "Modular representation learning, classification, and generative modeling library (CSE473 Team T47)."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy>=1.21.0",
+    "Pillow>=9.0.0",
+    "PyYAML>=6.0",
+    "scikit-learn>=1.2.0",
+    "torch>=2.0.0",
+    "torchvision>=0.15.0",
+    "matplotlib>=3.5.0",
+    "tqdm>=4.65.0",
+    "tensorboard>=2.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+]
+
+[project.scripts]
+madgan = "madgan.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["madgan*"]
+
+[tool.setuptools.package-data]
+madgan = ["core/defaults.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

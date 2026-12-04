@@ -1,5 +1,5 @@
 sweep_id: "m1_ae_sweep"
-entrypoint: "src.cli.train_ae"
+entrypoint: "madgan.cli"
 
 runs:
   - "configs/m1_ae_d128.yaml"

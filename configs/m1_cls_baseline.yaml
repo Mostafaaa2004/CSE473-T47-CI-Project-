@@ -8,7 +8,7 @@ model:
   leaky_relu_slope: 0.2
   head_type: "gap"
   pretrained_ae_checkpoint: null
-  freeze_backbone: false
+  freeze_encoder: false
 
 loss:
   type: "cross_entropy"

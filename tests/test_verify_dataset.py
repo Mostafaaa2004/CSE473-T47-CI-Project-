@@ -1,4 +1,4 @@
-"""Tests for src.preprocessing.verify_dataset integrity, schema, split, and CLI checks."""
+"""Tests for madgan.data.preprocessing.verify_dataset integrity, schema, split, and CLI checks."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src.preprocessing.build_subset import build_subset, sha256_file
-from src.preprocessing.verify_dataset import NPZ_FILENAME, main, verify_dataset
-from src.utils.config import get_classes, load_base_config
+from madgan.core.config import get_classes, load_base_config
+from madgan.data.preprocessing.build_subset import build_subset, sha256_file
+from madgan.data.preprocessing.verify_dataset import main, verify_dataset
+
+NPZ_FILENAME = str(load_base_config()["dataset"]["npz_filename"])
 
 
 def _build_tiny_dataset(tmp_path: Path) -> tuple[Path, Path]:

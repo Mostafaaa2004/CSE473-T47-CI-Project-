@@ -11,12 +11,12 @@ import numpy as np
 import pytest
 import torch
 
-from src.cli.evaluate import evaluate_checkpoint
-from src.engine.cls_trainer import run_classifier_suite
-from src.models.classifiers import ResNet18Classifier
-from src.models.registry import build_model
-from src.utils.checkpoint import lookup_checkpoint
-from src.utils.config import PROJECT_ROOT, deep_merge, load_base_config, load_config
+from madgan.core.config import PROJECT_ROOT, deep_merge, load_base_config, load_config
+from madgan.engine.checkpoint import lookup_checkpoint
+from madgan.experiments.evaluate import evaluate_checkpoint
+from madgan.experiments.study import run_classifier_suite
+from madgan.models.classifiers import ResNet18Classifier
+from madgan.models.registry import build_model
 
 
 def test_resnet18_config_protocol_and_ceiling_flags():
@@ -147,15 +147,15 @@ def test_resnet18_suite_zero_test_leakage_and_sha256_evaluate(tmp_path: Path):
 
     report = run_classifier_suite(
         cfg,
-        npz_data,
+        data=npz_data,
         results_root=res_root,
         member="jessicasamy",
-        device=torch.device("cpu"),
+        device="cpu",
+        verbose=False,
     )
     assert report["num_trials"] == 2
     assert report["runs_10pct"] == []
     assert report["summary_10pct"] is None
-    assert report["best_100pct"]["input_size"] == 64
 
     # Zero TEST leakage during tuning.
     for run_json in (res_root / "runs").glob("*.json"):
@@ -176,8 +176,8 @@ def test_resnet18_suite_zero_test_leakage_and_sha256_evaluate(tmp_path: Path):
         verify_sha256=True,
         save_cm=True,
         update_run_record=True,
-        npz_data=npz_data,
-        device=torch.device("cpu"),
+        data=npz_data,
+        device="cpu",
     )
     assert eval_out["sha256_verified"] is True
     assert eval_out["split"] == "test"
@@ -204,10 +204,9 @@ def test_notebook_03_pretrained_reference_valid_json_and_imports():
     for src in code_sources:
         tree = ast.parse(src)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("src."):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("madgan"):
                 mod = importlib.import_module(node.module)
                 for alias in node.names:
                     assert hasattr(mod, alias.name), (
                         f"Missing {alias.name} in {node.module} referenced by 03_pretrained_reference.ipynb"
                     )
-

@@ -6,13 +6,15 @@
 
 ## Milestone 1 — Study 1: Autoencoder Bottleneck & Denoising Sweep
 
-- **Author:** _TBD_
-- **Date (UTC):** _YYYY-MM-DD_
+- **Author:** Mohammed
+- **Date (UTC):** 2026-12-04
 - **Configs:** `configs/sweeps/m1_ae_sweep.yaml` (`d=128`, `d=32`, `d=512`, `d=128 denoising`)
 - **Prediction:**
-  - _Which run will achieve the lowest clean VAL reconstruction MSE and why?_
+  - **Best overall / lowest clean VAL reconstruction MSE:** `m1_ae_d512` (`latent_dim=512`, `noise_std=0.0`) — the largest latent vector without input noise will retain the most information and perform best.
   - _Which run do you expect to yield the most linearly separable latent representation (`z`) for downstream probes, and why?_
+  the run with the smallest latent vector (`d=32`) because the network cannot carve complex curves and must use these few dimensions carefully
   - _Which classes do you expect to overlap in 2D latent space (t-SNE/UMAP)?_
+  the husky and the wolf
 
 ---
 
