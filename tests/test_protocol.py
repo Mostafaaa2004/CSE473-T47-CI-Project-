@@ -9,19 +9,19 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from src.engine.cls_trainer import ClsTrainer, run_classifier_suite
-from src.engine.factories import build_optimizer
-from src.engine.tracker import RunTracker
-from src.losses import build_loss
-from src.models.registry import build_model
-from src.utils.config import deep_merge, load_base_config
-from src.utils.seed import set_seed
+from madgan.core.config import deep_merge, load_base_config
+from madgan.core.seed import set_seed
+from madgan.core.types import LatentOutput
+from madgan.engine import EarlyStoppingCallback, RunRecordCallback, Trainer
+from madgan.experiments.study import run_classifier_suite
+from madgan.losses import build_loss
+from madgan.models import build_model
+from madgan.optim import build_optimizer
 
 
 def test_step_based_early_stopping_parity_100pct_vs_10pct(tmp_path):
     """Both 100-sample and 10-sample datasets must stop on the exact same global_step."""
     base_cfg = load_base_config()
-    dev = torch.device("cpu")
 
     def _run_for_n_samples(n_samples: int, tag: str) -> int:
         cfg = deep_merge(
@@ -33,35 +33,33 @@ def test_step_based_early_stopping_parity_100pct_vs_10pct(tmp_path):
                 "model": {"type": "linear_probe", "latent_dim": 8},
                 "loss": {"type": "cross_entropy"},
                 "optimizer": {"type": "adamw", "lr": 1e-3},
-                "train": {
-                    "max_steps": 100,
-                    "eval_every_steps": 5,
-                    "early_stopping_patience_evals": 2,
-                    "early_stopping_min_delta": 1e-4,
-                },
             },
         )
         x = torch.randn(n_samples, 8)
         y = torch.arange(n_samples, dtype=torch.long) % 10
         tr_loader = DataLoader(TensorDataset(x, y), batch_size=5, shuffle=False)
         va_loader = DataLoader(TensorDataset(torch.randn(10, 8), torch.arange(10) % 10), batch_size=10)
-        model = build_model(cfg["model"]).to(dev)
-        trainer = ClsTrainer(
-            model=model,
-            loss_fn=build_loss(cfg["loss"]),
+        model = build_model(cfg["model"])
+        trainer = Trainer(
+            max_steps=100,
+            eval_every_steps=5,
             optimizer=build_optimizer(model.parameters(), cfg["optimizer"]),
-            scheduler=None,
-            loaders={"train": tr_loader, "val": va_loader},
-            tracker=RunTracker(tag, "probe", cfg, runs_dir=tmp_path / "runs", member="tester"),
-            cfg=cfg,
-            device=dev,
-            run_dir=tmp_path / "artifacts" / tag,
+            loss=build_loss(cfg["loss"]),
+            callbacks=[
+                EarlyStoppingCallback(monitor="val_loss", mode="min", patience_evals=2, min_delta=1e-4),
+                RunRecordCallback(tmp_path / "runs", tag, "probe", cfg, member="tester"),
+            ],
+            device="cpu",
         )
-        # Constant val_loss ensures improvement only at eval 1 (step 5, from inf -> 1.0),
+        # Constant val_loss ensures improvement only at eval 1 (step 5),
         # then no improvement at eval 2 (step 10) and eval 3 (step 15) -> stops at step 15.
-        trainer.evaluate_val = lambda: {"val_loss": 1.0, "val_top1_acc": 0.5, "val_macro_f1": 0.5}  # type: ignore[method-assign]
-        summary = trainer.fit(register_checkpoint_on_done=False)
-        return int(summary["steps_completed"])
+        trainer._evaluate_val_loader = lambda _m, _l, _s: {  # type: ignore[method-assign]
+            "val_loss": 1.0,
+            "val_top1_acc": 0.5,
+            "val_macro_f1": 0.5,
+        }
+        res = trainer.fit(model, {"train": tr_loader, "val": va_loader})
+        return int(res.summary["steps_completed"])
 
     steps_100pct = _run_for_n_samples(100, "parity_100")
     steps_10pct = _run_for_n_samples(10, "parity_10")
@@ -106,7 +104,14 @@ def test_suite_zero_test_leakage_and_val_macro_f1_selection(tmp_path):
         },
     )
 
-    report = run_classifier_suite(cfg, npz_data, results_root=res_root, member="tester", device=torch.device("cpu"))
+    report = run_classifier_suite(
+        cfg,
+        data=npz_data,
+        results_root=res_root,
+        member="tester",
+        device="cpu",
+        verbose=False,
+    )
     assert report["num_trials"] == 2
     assert len(report["runs_10pct"]) == 3
 
@@ -156,6 +161,7 @@ def test_overfit_one_batch_conv_ae():
     for step in range(120):
         optimizer.zero_grad(set_to_none=True)
         out = model(x_batch)
+        assert isinstance(out, LatentOutput)
         loss = loss_fn(out, x_batch)["loss"]
         if step == 0:
             initial_loss = float(loss.item())
