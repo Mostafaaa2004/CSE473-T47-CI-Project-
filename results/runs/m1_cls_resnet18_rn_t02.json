@@ -1,0 +1,232 @@
+{
+  "run_id": "m1_cls_resnet18_rn_t02",
+  "task": "classifier",
+  "status": "completed",
+  "member": "jessicasamy",
+  "git_commit": "dd62ed3",
+  "config": {
+    "dataset": {
+      "classes": [
+        {
+          "label": 0,
+          "synset": "n01860187",
+          "name": "black swan"
+        },
+        {
+          "label": 1,
+          "synset": "n02110063",
+          "name": "malamute"
+        },
+        {
+          "label": 2,
+          "synset": "n02110185",
+          "name": "Siberian husky"
+        },
+        {
+          "label": 3,
+          "synset": "n02138441",
+          "name": "meerkat"
+        },
+        {
+          "label": 4,
+          "synset": "n02397096",
+          "name": "warthog"
+        },
+        {
+          "label": 5,
+          "synset": "n03492542",
+          "name": "hard disc"
+        },
+        {
+          "label": 6,
+          "synset": "n03595614",
+          "name": "jersey"
+        },
+        {
+          "label": 7,
+          "synset": "n03662601",
+          "name": "lifeboat"
+        },
+        {
+          "label": 8,
+          "synset": "n07248320",
+          "name": "book jacket"
+        },
+        {
+          "label": 9,
+          "synset": "n13037406",
+          "name": "gyromitra"
+        }
+      ],
+      "image_size": 64,
+      "image_channels": 3,
+      "max_train_per_class": 1300,
+      "max_npz_size_mb": 200.0,
+      "npz_filename": "imagenet10_64x64.npz",
+      "excluded_filenames": []
+    },
+    "splits": {
+      "split_seed": 47,
+      "val_fraction": 0.1,
+      "ten_percent_fraction": 0.1,
+      "base_train_seed": 47,
+      "ten_percent_seeds": [
+        47,
+        147,
+        247
+      ]
+    },
+    "augmentation": {
+      "random_horizontal_flip_p": 0.5,
+      "random_crop_size": 64,
+      "random_crop_padding": 4,
+      "random_crop_padding_mode": "reflect",
+      "color_jitter_brightness": 0.15,
+      "color_jitter_contrast": 0.15,
+      "color_jitter_saturation": 0.15
+    },
+    "protocol": {
+      "max_classifier_steps": 4000,
+      "max_trials_per_model": 8,
+      "eval_every_steps": 100,
+      "early_stopping_patience_evals": 7,
+      "early_stopping_min_delta": 0.0001,
+      "active_unit_var_threshold": 0.01
+    },
+    "paths": {
+      "default_colab_drive_root": "/content/drive/MyDrive/CSE473_T47_CI_Project"
+    },
+    "run_id": "m1_cls_resnet18",
+    "task": "classifier",
+    "seed": 47,
+    "model": {
+      "type": "resnet18",
+      "pretrained": true,
+      "stem_mode": "standard",
+      "dropout": 0.2
+    },
+    "loss": {
+      "type": "cross_entropy"
+    },
+    "optimizer": {
+      "type": "adamw"
+    },
+    "scheduler": {
+      "type": "none"
+    },
+    "train": {
+      "augment_train": true,
+      "run_10pct_repeats": false,
+      "is_ceiling_test_only": true,
+      "selection_metric": "val_macro_f1",
+      "num_workers": 2
+    },
+    "trials": [
+      {
+        "trial_id": "rn_t01",
+        "stem_mode": "standard",
+        "lr": 0.001,
+        "backbone_lr_scale": 0.1,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+        "batch_size": 128
+      },
+      {
+        "trial_id": "rn_t02",
+        "stem_mode": "standard",
+        "lr": 0.0005,
+        "backbone_lr_scale": 0.2,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+        "batch_size": 128
+      },
+      {
+        "trial_id": "rn_t03",
+        "stem_mode": "standard",
+        "lr": 0.0003,
+        "backbone_lr_scale": 0.3,
+        "weight_decay": 0.001,
+        "dropout": 0.3,
+        "batch_size": 128
+      },
+      {
+        "trial_id": "rn_t04",
+        "stem_mode": "standard",
+        "lr": 0.0001,
+        "backbone_lr_scale": 1.0,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+        "batch_size": 64
+      },
+      {
+        "trial_id": "rn_t05",
+        "stem_mode": "small_64",
+        "lr": 0.001,
+        "backbone_lr_scale": 0.2,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+        "batch_size": 128
+      },
+      {
+        "trial_id": "rn_t06",
+        "stem_mode": "small_64",
+        "lr": 0.0005,
+        "backbone_lr_scale": 0.3,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+        "batch_size": 128
+      },
+      {
+        "trial_id": "rn_t07",
+        "stem_mode": "small_64",
+        "lr": 0.0003,
+        "backbone_lr_scale": 0.5,
+        "weight_decay": 0.001,
+        "dropout": 0.3,
+        "batch_size": 128
+      },
+      {
+        "trial_id": "rn_t08",
+        "stem_mode": "small_64",
+        "lr": 0.0003,
+        "backbone_lr_scale": 1.0,
+        "weight_decay": 0.0001,
+        "dropout": 0.2,
+        "batch_size": 64
+      }
+    ],
+    "_config_path": "configs\\m1_cls_resnet18.yaml"
+  },
+  "seed": 47,
+  "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "hardware": "NVIDIA GeForce RTX 4060 Laptop GPU (CUDA)",
+  "num_params": 11181642,
+  "encoder_params": null,
+  "total_train_time_sec": 512.124,
+  "peak_gpu_mem_mb": 424.96,
+  "inference_ms_per_img": 0.31031,
+  "best_checkpoint_path": "results\\artifacts\\m1_cls_resnet18\\trials_100pct\\rn_t02\\best.pt",
+  "best_checkpoint_sha256": "ac8e9ca1f6eee14e1ba2bb69e5f0089c1183c72bea1b1495d88de0837cbecda9",
+  "val_metrics": {
+    "val_loss": 0.3466561767378019,
+    "val_top1_acc": 0.8690568978955573,
+    "val_macro_f1": 0.8676111030953686
+  },
+  "test_metrics": null,
+  "history_summary": {
+    "num_entries": 10,
+    "latest": {
+      "eval_idx": 10,
+      "epoch": 11,
+      "global_step": 1000,
+      "train_loss": 0.059453,
+      "val_loss": 0.444707,
+      "val_top1_acc": 0.869057,
+      "val_macro_f1": 0.868935,
+      "elapsed_sec": 448.51,
+      "peak_gpu_mb": 424.96
+    }
+  },
+  "error": null,
+  "updated_utc": "2026-12-03T22:29:33.999993+00:00"
+}

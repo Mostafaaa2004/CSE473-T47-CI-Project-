@@ -212,12 +212,14 @@ class ResNet18Classifier(BaseClassifier):
         dropout: float = 0.2,
         num_classes: int = 10,
         pretrained: bool = True,
+        input_size: int = 64,
     ) -> None:
         super().__init__()
         self.stem_mode = str(stem_mode)
         self.dropout = float(dropout)
         self.num_classes = int(num_classes)
         self.pretrained = bool(pretrained)
+        self.input_size = int(input_size)
 
         if self.pretrained:
             try:
@@ -253,18 +255,47 @@ class ResNet18Classifier(BaseClassifier):
         return self.backbone(x_norm)
 
     def parameter_groups(self, base_lr: float, backbone_lr_scale: float = 1.0) -> list[dict]:
-        """Allow lower LR on pretrained ResNet body vs. fresh fc head."""
-        head_params = [p for p in self.backbone.fc.parameters() if p.requires_grad]
-        head_ids = {id(p) for p in head_params}
+        """Separate pretrained layers (scaled LR) from freshly initialized layers (base LR).
+
+        In ``small_64`` mode, ``conv1`` is randomly initialized from scratch and therefore
+        receives ``base_lr`` alongside ``fc`` rather than being throttled by ``backbone_lr_scale``.
+        """
+        fresh_params = [p for p in self.backbone.fc.parameters() if p.requires_grad]
+        if self.stem_mode == "small_64":
+            fresh_params.extend(p for p in self.backbone.conv1.parameters() if p.requires_grad)
+        fresh_ids = {id(p) for p in fresh_params}
         body_params = [
-            p for p in self.backbone.parameters() if id(p) not in head_ids and p.requires_grad
+            p for p in self.backbone.parameters() if id(p) not in fresh_ids and p.requires_grad
         ]
         groups: list[dict] = []
         if body_params:
             groups.append({"params": body_params, "lr": float(base_lr) * float(backbone_lr_scale)})
-        if head_params:
-            groups.append({"params": head_params, "lr": float(base_lr)})
+        if fresh_params:
+            groups.append({"params": fresh_params, "lr": float(base_lr)})
         return groups
+
+    def layer_provenance(self) -> dict[str, object]:
+        """Return a structured summary of pretrained vs. from-scratch modules for reporting."""
+        if not self.pretrained:
+            return {
+                "input_size": self.input_size,
+                "stem_mode": self.stem_mode,
+                "pretrained_modules": [],
+                "scratch_modules": ["conv1", "bn1", "layer1", "layer2", "layer3", "layer4", "fc"],
+            }
+        if self.stem_mode == "small_64":
+            return {
+                "input_size": self.input_size,
+                "stem_mode": self.stem_mode,
+                "pretrained_modules": ["bn1", "layer1", "layer2", "layer3", "layer4"],
+                "scratch_modules": ["conv1 (3x3 stride-1)", "fc"],
+            }
+        return {
+            "input_size": self.input_size,
+            "stem_mode": self.stem_mode,
+            "pretrained_modules": ["conv1 (7x7 stride-2)", "bn1", "layer1", "layer2", "layer3", "layer4"],
+            "scratch_modules": ["fc"],
+        }
 
 
 __all__ = ["EncoderClassifier", "ResNet18Classifier"]

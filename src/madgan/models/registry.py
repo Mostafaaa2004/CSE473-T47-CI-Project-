@@ -119,12 +119,13 @@ def _build_encoder_classifier(**cfg: Any) -> EncoderClassifier:
 
 @MODELS.register("resnet18")
 def _build_resnet18(**cfg: Any) -> ResNet18Classifier:
-    _, _, default_nc = _defaults()
+    _, default_sz, default_nc = _defaults()
     return ResNet18Classifier(
         stem_mode=str(cfg.get("stem_mode", "standard")),
         dropout=float(cfg.get("dropout", 0.2)),
         num_classes=int(cfg.get("num_classes", default_nc)),
         pretrained=bool(cfg.get("pretrained", True)),
+        input_size=int(cfg.get("input_size", default_sz)),
     )
 
 
