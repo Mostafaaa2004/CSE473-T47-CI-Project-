@@ -51,6 +51,7 @@ from madgan.data import (
     ensure_local_npz,
     load_npz_dataset,
     make_dataloaders,
+    preview,
     verify_dataset,
     verify_splits,
 )
@@ -233,6 +234,7 @@ __all__ = [
     "plot_latent_interpolations",
     "plot_latent_projection",
     "plot_latent_traversals",
+    "preview",
     "render_markdown_table",
     "resolve_run_id_with_overrides",
     "run",

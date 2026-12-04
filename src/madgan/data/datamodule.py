@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import torch
@@ -222,6 +222,33 @@ class ImageNet10DataModule(SerializableMixin):
             [uint8_hwc_to_float_chw(data["images"][int(i)]) for i in indices], axis=0
         )
         return torch.from_numpy(imgs_np)
+
+    def preview(
+        self,
+        *,
+        split: str = "train",
+        samples_per_class: int = 1,
+        allow_test: bool = False,
+        seed: int | None = None,
+        class_names: Mapping[int, str] | Sequence[str] | None = None,
+        figsize: tuple[float, float] | None = None,
+        save_path: str | Path | None = None,
+        show: bool = True,
+    ) -> Any:
+        """Display or save a split-safe grid showing samples from every class."""
+        from madgan.data.viz import preview as _preview
+
+        return _preview(
+            self,
+            split=split,
+            samples_per_class=samples_per_class,
+            allow_test=allow_test,
+            seed=seed,
+            class_names=class_names,
+            figsize=figsize,
+            save_path=save_path,
+            show=show,
+        )
 
 
 __all__ = ["ImageNet10DataModule"]

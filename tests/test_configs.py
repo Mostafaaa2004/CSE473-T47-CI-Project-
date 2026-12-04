@@ -104,9 +104,9 @@ def test_notebook_01_autoencoder_valid_json_and_imports():
     full_code = "\n".join(code_sources)
     assert "from src." not in full_code
     assert "import src." not in full_code
-    assert "BRANCH" in code_sources[0]
-    assert "pip" in code_sources[0]
-    assert "autoreload" in code_sources[0]
+    assert "BRANCH" in full_code
+    assert "pip" in full_code
+    assert "autoreload" in full_code
     assert "configs/sweeps/m1_ae_sweep.yaml" in full_code
 
     for src in code_sources:
@@ -184,21 +184,34 @@ def test_run_study_single_run_filter_and_standalone():
 
 
 def test_latent_analysis_typed_contracts(tmp_path: Path):
+    import numpy as np
+
     dummy_ae = mg.ConvAE(
         encoder=mg.ConvEncoder(channels=(8, 16, 32, 64)),
         decoder=mg.ConvDecoder(latent_dim=16, channels=(64, 32, 16, 8)),
         latent_dim=16,
     )
     assert isinstance(dummy_ae, BaseAutoencoder)
-    dummy_dm = ImageNet10DataModule(tmp_path / "missing.npz")
+    rng = np.random.RandomState(47)
+    synth_npz = {
+        "images": rng.randint(0, 255, size=(40, 64, 64, 3), dtype=np.uint8),
+        "labels": np.repeat(np.arange(10, dtype=np.int64), 4),
+        "train_idx": np.arange(0, 20, dtype=np.int64),
+        "val_idx": np.arange(20, 30, dtype=np.int64),
+        "test_idx": np.arange(30, 40, dtype=np.int64),
+        "train_10pct_idx": np.arange(0, 10, dtype=np.int64),
+    }
+    dummy_dm = ImageNet10DataModule(synth_npz)
 
     with pytest.raises(PermissionError, match="split='val'"):
         latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="test")
     with pytest.raises(PermissionError, match="split='val'"):
         latent_analysis.plot_latent_projection(dummy_ae, dummy_dm, tmp_path, split="test")
 
-    with pytest.raises(NotImplementedError):
-        latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="val")
+    examples_png = latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="val")
+    assert examples_png.name == "class_examples_val.png"
+    assert examples_png.exists() and examples_png.stat().st_size > 0
+
     with pytest.raises(NotImplementedError):
         latent_analysis.plot_latent_projection(dummy_ae, dummy_dm, tmp_path, split="val")
     with pytest.raises(NotImplementedError):

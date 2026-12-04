@@ -28,9 +28,22 @@ def plot_class_examples(
     samples_per_class: int = 1,
 ) -> Path:
     """Plot preprocessed VAL example images for all 10 classes (Figure 1)."""
-    del data, output_dir, samples_per_class
     _validate_val_only(split)
-    raise NotImplementedError("Implemented on branch feat/latent-analysis.")
+    import matplotlib.pyplot as plt
+
+    from madgan.data.viz import preview
+
+    out_path = Path(output_dir) / f"class_examples_{split}.png"
+    fig = preview(
+        data,
+        split=split,
+        samples_per_class=samples_per_class,
+        save_path=out_path,
+        show=False,
+    )
+    if fig is not None:
+        plt.close(fig)
+    return out_path
 
 
 def plot_latent_projection(
