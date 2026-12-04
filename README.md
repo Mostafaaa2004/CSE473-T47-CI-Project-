@@ -1,5 +1,7 @@
 # madgan
 
+![madgan](docs/madgan.jpeg)
+
 `madgan` is the backend library and Python API for the CSE473 Computational Intelligence course project (Team T47, Ain Shams University). It provides the data pipeline, models, training engine, metrics, and analysis helpers for representation learning on a 10-class ImageNet subset: convolutional autoencoders and VAEs, latent-space analysis, and downstream linear, MLP, and fine-tuned classifiers under full- and low-label regimes.
 
 The project is designed to be driven from notebooks. There is no separate frontend or fixed `train.py`; the intended workflow is to open a Colab or Kaggle notebook, install the package, and call the library through `import madgan as mg`. The small `madgan` CLI mirrors the Python API for local batch jobs and automation.
