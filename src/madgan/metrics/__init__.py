@@ -13,7 +13,7 @@ from madgan.metrics.classification import (
     save_confusion_matrix_png,
     summarize_repeats,
 )
-from madgan.metrics.reconstruction import ActiveUnitsMetric, ReconstructionMSEMetric
+from madgan.metrics.reconstruction import ActiveUnitsMetric, ReconstructionMSEMetric, VAEELBOMetric
 
 __all__ = [
     "ActiveUnitsMetric",
@@ -23,6 +23,7 @@ __all__ = [
     "Metric",
     "MetricSpec",
     "ReconstructionMSEMetric",
+    "VAEELBOMetric",
     "compare_models_by_std_rule",
     "compute_confusion_matrix",
     "compute_macro_f1",

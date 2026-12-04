@@ -40,7 +40,9 @@ def _dry_run_config(cfg: dict[str, Any]) -> dict[str, Any]:
 
     model = build_model_from_cfg(dry_cfg)
     loss_cfg = dry_cfg.get("loss") or (
-        {"type": "ae_mse"} if dry_cfg.get("task") in ("ae", "vae") else {"type": "cross_entropy"}
+        {"type": "vae_elbo"}
+        if dry_cfg.get("task") == "vae"
+        else ({"type": "ae_mse"} if dry_cfg.get("task") in ("ae", "vaegan") else {"type": "cross_entropy"})
     )
     loss_fn = build_loss(loss_cfg)
     optimizer = build_optimizer_for_model(model, dry_cfg) or model.configure_optimizers()

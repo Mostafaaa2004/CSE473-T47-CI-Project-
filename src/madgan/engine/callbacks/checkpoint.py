@@ -208,6 +208,16 @@ class CheckpointCallback(Callback):
             summary["best_val_mse"] = float(clean_val["val_mse"])
         if "val_loss" in clean_val:
             summary["val_loss"] = float(clean_val["val_loss"])
+        if "val_kl" in clean_val:
+            summary["val_kl"] = float(clean_val["val_kl"])
+        if "val_neg_elbo_beta1" in clean_val:
+            summary["val_neg_elbo_beta1"] = float(clean_val["val_neg_elbo_beta1"])
+        if "val_recon_loss" in clean_val:
+            summary["val_recon_loss"] = float(clean_val["val_recon_loss"])
+        if hasattr(model, "beta"):
+            summary["beta"] = float(getattr(model, "beta"))
+        if hasattr(model, "kl_warmup_epochs"):
+            summary["kl_warmup_epochs"] = int(getattr(model, "kl_warmup_epochs"))
         if "val_top1_acc" in clean_val:
             summary["val_top1_acc"] = float(clean_val["val_top1_acc"])
         if "val_macro_f1" in clean_val:

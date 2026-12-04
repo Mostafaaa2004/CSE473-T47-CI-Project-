@@ -9,6 +9,7 @@ from madgan.models.encoder import ConvEncoder
 from madgan.models.heads import FlattenHead, GAPHead, LatentHead
 from madgan.models.probes import LinearProbe, MLPProbe, StandardizedProbe, build_probe
 from madgan.models.registry import MODELS, build_model
+from madgan.models.vae import ConvVAE
 
 __all__ = [
     "BaseAutoencoder",
@@ -18,6 +19,7 @@ __all__ = [
     "ConvDownBlock",
     "ConvEncoder",
     "ConvUpBlock",
+    "ConvVAE",
     "EncoderClassifier",
     "FlattenHead",
     "GAPHead",

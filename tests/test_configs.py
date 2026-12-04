@@ -39,7 +39,7 @@ def test_base_config_structure():
 def test_all_experiment_configs_load_and_respect_trial_cap():
     configs_dir = PROJECT_ROOT / "configs"
     exp_files = sorted(p for p in configs_dir.glob("m1_*.yaml"))
-    assert len(exp_files) == 9
+    assert len(exp_files) == 15
 
     max_trials = int(load_base_config()["protocol"]["max_trials_per_model"])
     disallowed_global = {"kernel_size", "stride", "padding", "decoder_channels", "resize_method"}
@@ -56,7 +56,7 @@ def test_all_experiment_configs_load_and_respect_trial_cap():
 
         cfg = load_config(path)
         assert cfg["run_id"]
-        assert cfg["task"] in {"ae", "probe", "classifier"}
+        assert cfg["task"] in {"ae", "vae", "probe", "classifier"}
         if "trials" in cfg:
             assert 1 <= len(cfg["trials"]) <= max_trials
 
@@ -64,7 +64,7 @@ def test_all_experiment_configs_load_and_respect_trial_cap():
 def test_all_sweep_yamls_and_dry_run():
     sweeps_dir = PROJECT_ROOT / "configs" / "sweeps"
     sweep_files = sorted(sweeps_dir.glob("*.yaml"))
-    assert len(sweep_files) == 3
+    assert len(sweep_files) == 4
 
     for sweep_file in sweep_files:
         sweep = yaml.safe_load(sweep_file.read_text(encoding="utf-8"))
@@ -88,6 +88,29 @@ def test_all_sweep_yamls_and_dry_run():
     assert payload["dry_run"] is True
     run_ids = [r["run_id"] for r in payload["runs"]]
     assert run_ids == ["m1_ae_d128", "m1_ae_d32", "m1_ae_d512", "m1_ae_d128_denoise"]
+
+    proc_vae = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts" / "run_study.py"),
+            "--sweep",
+            str(sweeps_dir / "m1_vae_sweep.yaml"),
+            "--dry-run",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    vae_payload = json.loads(proc_vae.stdout)
+    assert vae_payload["dry_run"] is True
+    assert [r["run_id"] for r in vae_payload["runs"]] == [
+        "m1_vae_d128_b1_wu",
+        "m1_vae_d32_b1_wu",
+        "m1_vae_d512_b1_wu",
+        "m1_vae_d128_b025_wu",
+        "m1_vae_d128_b4_wu",
+        "m1_vae_d128_b1_nowu",
+    ]
 
 
 def test_notebook_01_autoencoder_valid_json_and_imports():
@@ -207,19 +230,43 @@ def test_latent_analysis_typed_contracts(tmp_path: Path):
         latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="test")
     with pytest.raises(PermissionError, match="split='val'"):
         latent_analysis.plot_latent_projection(dummy_ae, dummy_dm, tmp_path, split="test")
+    with pytest.raises(PermissionError, match="split='val'"):
+        latent_analysis.plot_latent_traversals(dummy_ae, dummy_dm, tmp_path, split="test")
+    with pytest.raises(PermissionError, match="split='val'"):
+        latent_analysis.plot_latent_interpolations(dummy_ae, dummy_dm, tmp_path, split="test")
+    with pytest.raises(PermissionError, match="split='val'"):
+        latent_analysis.analyze_class_overlap(dummy_ae, dummy_dm, tmp_path, split="test")
 
     examples_png = latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="val")
     assert examples_png.name == "class_examples_val.png"
     assert examples_png.exists() and examples_png.stat().st_size > 0
 
-    with pytest.raises(NotImplementedError):
-        latent_analysis.plot_latent_projection(dummy_ae, dummy_dm, tmp_path, split="val")
-    with pytest.raises(NotImplementedError):
-        latent_analysis.plot_latent_traversals(dummy_ae, dummy_dm, tmp_path, split="val")
-    with pytest.raises(NotImplementedError):
-        latent_analysis.plot_latent_interpolations(dummy_ae, dummy_dm, tmp_path, split="val")
-    with pytest.raises(NotImplementedError):
-        latent_analysis.analyze_class_overlap(dummy_ae, dummy_dm, tmp_path, split="val")
+    proj_png = latent_analysis.plot_latent_projection(
+        dummy_ae, dummy_dm, tmp_path, method="pca", split="val", device="cpu"
+    )
+    assert proj_png.name == "latent_projection_pca_val.png"
+    assert proj_png.exists() and proj_png.stat().st_size > 0
+
+    trav_png = latent_analysis.plot_latent_traversals(
+        dummy_ae, dummy_dm, tmp_path, top_k=4, num_steps=5, split="val", device="cpu"
+    )
+    assert trav_png.name == "latent_traversals_val.png"
+    assert trav_png.exists() and trav_png.stat().st_size > 0
+
+    interp_png = latent_analysis.plot_latent_interpolations(
+        dummy_ae, dummy_dm, tmp_path, num_pairs=3, num_steps=5, split="val", device="cpu"
+    )
+    assert interp_png.name == "latent_interpolations_val.png"
+    assert interp_png.exists() and interp_png.stat().st_size > 0
+
+    overlap = latent_analysis.analyze_class_overlap(
+        dummy_ae, dummy_dm, tmp_path, split="val", device="cpu"
+    )
+    assert Path(overlap["matrix_figure_path"]).stat().st_size > 0
+    assert Path(overlap["examples_figure_path"]).stat().st_size > 0
+    assert Path(overlap["summary_json_path"]).stat().st_size > 0
+    assert overlap["num_samples"] == 10
+    assert overlap["num_classes"] == 3
 
     ns = latent_analysis.parse_args(["--checkpoint", "best.pt"])
     assert ns.checkpoint == "best.pt"

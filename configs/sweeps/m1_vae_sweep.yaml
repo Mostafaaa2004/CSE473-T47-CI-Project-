@@ -1,0 +1,19 @@
+sweep_id: "m1_vae_sweep"
+entrypoint: "madgan.cli"
+
+runs:
+  - "configs/m1_vae_d128_b1_wu.yaml"
+  - "configs/m1_vae_d32_b1_wu.yaml"
+  - "configs/m1_vae_d512_b1_wu.yaml"
+  - "configs/m1_vae_d128_b025_wu.yaml"
+  - "configs/m1_vae_d128_b4_wu.yaml"
+  - "configs/m1_vae_d128_b1_nowu.yaml"
+
+selection:
+  metric: "val_neg_elbo_beta1"
+  allowed_metrics:
+    - "val_neg_elbo_beta1"
+    - "val_mse"
+    - "val_probe_macro_f1"
+    - "manual_run_id"
+  manual_run_id: null

@@ -29,6 +29,7 @@ from madgan.engine.callbacks import (
     Callback,
     CheckpointCallback,
     EarlyStoppingCallback,
+    KLWarmupCallback,
     LiveNotebookCallback,
     ProgressCallback,
     ReconGridArtifactCallback,
@@ -164,6 +165,15 @@ def build_model_from_cfg(
         or ("noise_std" not in model_cfg and "noise_std" not in applied_model)
     ):
         model_cfg["noise_std"] = float(train_cfg["noise_std"])
+
+    if model_cfg.get("type") == "conv_vae":
+        loss_cfg = cfg.get("loss", {}) or {}
+        if "beta" in loss_cfg and "beta" not in model_cfg:
+            model_cfg["beta"] = float(loss_cfg["beta"])
+        if "recon_type" in loss_cfg and "recon_type" not in model_cfg:
+            model_cfg["recon_type"] = str(loss_cfg["recon_type"])
+        if "kl_warmup_epochs" in train_cfg and "kl_warmup_epochs" not in model_cfg:
+            model_cfg["kl_warmup_epochs"] = int(train_cfg["kl_warmup_epochs"])
 
     if ae_checkpoint is not None and model_cfg.get("type") == "encoder_classifier":
         model_cfg["pretrained_ae_checkpoint"] = str(ae_checkpoint)
@@ -434,6 +444,21 @@ def run(
                 figures_dir=res_root / "figures",
             )
         )
+    if task == "vae":
+        loss_cfg = cfg.get("loss") or {}
+        target_beta = float(
+            loss_cfg.get("beta", cfg["model"].get("beta", 1.0))
+        )
+        warmup_ep = int(
+            train_cfg.get(
+                "kl_warmup_epochs",
+                cfg["model"].get("kl_warmup_epochs", 0),
+            )
+        )
+        if warmup_ep > 0:
+            callbacks.append(
+                KLWarmupCallback(target_beta=target_beta, warmup_epochs=warmup_ep)
+            )
     elif task in ("classifier", "probe"):
         patience = int(
             train_cfg.get(
@@ -503,7 +528,14 @@ def _read_last_history_row(history_csv: Path) -> dict[str, Any]:
     if not history_csv.exists():
         return {}
     int_keys = ("epoch", "global_step", "step")
-    metric_keys = ("val_mse", "val_clean_mse", "val_loss", "val_macro_f1", "val_top1_acc")
+    metric_keys = (
+        "val_neg_elbo_beta1",
+        "val_mse",
+        "val_clean_mse",
+        "val_loss",
+        "val_macro_f1",
+        "val_top1_acc",
+    )
     rows: list[dict[str, Any]] = []
     try:
         with history_csv.open("r", encoding="utf-8", newline="") as f:
@@ -877,7 +909,18 @@ def finish(
         recon_grid_path = str(art_grid)
 
         if history:
-            cpath = save_loss_curves_png(history, figures_dir / f"{run_id}_curves.png")
+            has_elbo = any("val_neg_elbo_beta1" in row for row in history)
+            cpath = save_loss_curves_png(
+                history,
+                figures_dir / f"{run_id}_curves.png",
+                val_key="val_neg_elbo_beta1" if has_elbo else "val_mse",
+                ylabel="Per-Image -ELBO (beta=1)" if has_elbo else "Per-Pixel MSE ([0, 1])",
+                title=(
+                    "VAE Training Loss & Clean VAL -ELBO (beta=1)"
+                    if has_elbo
+                    else "Autoencoder Reconstruction Loss"
+                ),
+            )
             if cpath is not None:
                 curves_path = str(cpath)
 
@@ -935,6 +978,16 @@ def finish(
         summary["best_val_mse"] = float(clean_val["val_mse"])
     if "val_loss" in clean_val:
         summary["val_loss"] = float(clean_val["val_loss"])
+    if "val_kl" in clean_val:
+        summary["val_kl"] = float(clean_val["val_kl"])
+    if "val_neg_elbo_beta1" in clean_val:
+        summary["val_neg_elbo_beta1"] = float(clean_val["val_neg_elbo_beta1"])
+    if "val_recon_loss" in clean_val:
+        summary["val_recon_loss"] = float(clean_val["val_recon_loss"])
+    if hasattr(model, "beta"):
+        summary["beta"] = float(getattr(model, "beta"))
+    if hasattr(model, "kl_warmup_epochs"):
+        summary["kl_warmup_epochs"] = int(getattr(model, "kl_warmup_epochs"))
     if "val_top1_acc" in clean_val:
         summary["val_top1_acc"] = float(clean_val["val_top1_acc"])
     if "val_macro_f1" in clean_val:

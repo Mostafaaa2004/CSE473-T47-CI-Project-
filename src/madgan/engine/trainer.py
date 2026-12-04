@@ -404,7 +404,10 @@ class Trainer:
                 return False
             return True
 
-        def _run_eval_and_record(tr_loss_avg: float) -> None:
+        def _run_eval_and_record(
+            tr_loss_avg: float,
+            extra_tr_metrics: dict[str, float] | None = None,
+        ) -> None:
             self._dispatch("on_eval_begin", model, state)
             val_metrics = self._evaluate_val_loader(model, val_loader, state)
             state.total_train_time_sec = prev_time_sec + (time.perf_counter() - session_start)
@@ -417,6 +420,9 @@ class Trainer:
                 "elapsed_sec": round(float(state.total_train_time_sec), 2),
                 "peak_gpu_mb": round(state.peak_gpu_bytes / (1024.0 * 1024.0), 2),
             }
+            if extra_tr_metrics:
+                for tk, tv in extra_tr_metrics.items():
+                    row[tk] = round(float(tv), 6)
             for k, v in val_metrics.items():
                 if k == "confusion_matrix":
                     continue
@@ -432,6 +438,7 @@ class Trainer:
 
                 tr_loss_sum = 0.0
                 tr_weight = 0
+                tr_extra_sums: dict[str, float] = {}
                 evaluated_this_epoch = False
 
                 for raw_batch in train_loader:
@@ -465,6 +472,10 @@ class Trainer:
                     else:
                         w = 1
                     tr_loss_sum += float(step_out.loss.detach().item()) * w
+                    if step_out.metrics:
+                        for mk, mv in step_out.metrics.items():
+                            if mk != "train_loss" and isinstance(mv, (int, float)):
+                                tr_extra_sums[mk] = tr_extra_sums.get(mk, 0.0) + float(mv) * w
                     tr_weight += w
                     state.global_step += 1
 
@@ -483,10 +494,13 @@ class Trainer:
                     )
 
                     if hit_eval_steps or hit_max_steps or hit_stop_steps:
-                        tr_avg = tr_loss_sum / float(max(1, tr_weight))
-                        _run_eval_and_record(tr_avg)
+                        denom = float(max(1, tr_weight))
+                        tr_avg = tr_loss_sum / denom
+                        extra_avg = {k: v / denom for k, v in tr_extra_sums.items()}
+                        _run_eval_and_record(tr_avg, extra_avg)
                         tr_loss_sum = 0.0
                         tr_weight = 0
+                        tr_extra_sums.clear()
                         evaluated_this_epoch = True
 
                         if hit_stop_steps:
@@ -519,8 +533,10 @@ class Trainer:
                     )
                 )
                 if should_eval_epoch and tr_weight > 0:
-                    tr_avg = tr_loss_sum / float(max(1, tr_weight))
-                    _run_eval_and_record(tr_avg)
+                    denom = float(max(1, tr_weight))
+                    tr_avg = tr_loss_sum / denom
+                    extra_avg = {k: v / denom for k, v in tr_extra_sums.items()}
+                    _run_eval_and_record(tr_avg, extra_avg)
 
                 self._dispatch("on_epoch_end", model, state)
 

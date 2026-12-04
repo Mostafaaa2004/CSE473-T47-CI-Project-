@@ -62,6 +62,7 @@ from madgan.engine import (
     CheckpointCallback,
     Checkpointer,
     EarlyStoppingCallback,
+    KLWarmupCallback,
     LiveNotebookCallback,
     ProgressCallback,
     ReconGridArtifactCallback,
@@ -98,7 +99,7 @@ from madgan.experiments import (
     status,
     summarize_sweep,
 )
-from madgan.losses import AELoss, CrossEntropyLossWrapper, build_loss
+from madgan.losses import AELoss, CrossEntropyLossWrapper, VAELoss, build_loss
 from madgan.metrics import (
     METRIC_SPECS,
     ActiveUnitsMetric,
@@ -107,6 +108,7 @@ from madgan.metrics import (
     Metric,
     MetricSpec,
     ReconstructionMSEMetric,
+    VAEELBOMetric,
     compare_models_by_std_rule,
     format_tb_tag,
     summarize_repeats,
@@ -119,6 +121,7 @@ from madgan.models import (
     ConvDownBlock,
     ConvEncoder,
     ConvUpBlock,
+    ConvVAE,
     EncoderClassifier,
     FlattenHead,
     GAPHead,
@@ -154,6 +157,7 @@ __all__ = [
     "ConvDownBlock",
     "ConvEncoder",
     "ConvUpBlock",
+    "ConvVAE",
     "CrossEntropyLossWrapper",
     "DisplayTable",
     "EarlyStoppingCallback",
@@ -163,6 +167,7 @@ __all__ = [
     "HEADS",
     "ImageNet10DataModule",
     "ImageNet10Dataset",
+    "KLWarmupCallback",
     "LOSSES",
     "LatentDataModule",
     "LatentHead",
@@ -200,6 +205,8 @@ __all__ = [
     "TensorBoardCallback",
     "TrainState",
     "Trainer",
+    "VAEELBOMetric",
+    "VAELoss",
     "__version__",
     "add_gaussian_noise",
     "analyze_class_overlap",

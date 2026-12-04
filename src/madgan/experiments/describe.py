@@ -50,6 +50,7 @@ def _extract_run_row(
 
     noise_std = model_cfg.get("noise_std", train_cfg.get("noise_std"))
     beta = model_cfg.get("beta", loss_cfg.get("beta"))
+    kl_warmup = train_cfg.get("kl_warmup_epochs", model_cfg.get("kl_warmup_epochs"))
     trials = cfg.get("trials")
 
     target_epochs: int | None = None
@@ -76,6 +77,7 @@ def _extract_run_row(
         "latent_dim": model_cfg.get("latent_dim"),
         "noise_std": float(noise_std) if noise_std is not None else None,
         "beta": float(beta) if beta is not None else None,
+        "kl_warmup_epochs": int(kl_warmup) if kl_warmup is not None else None,
         "head_type": model_cfg.get("head_type"),
         "trials": len(trials) if isinstance(trials, list) else None,
         "optimizer": opt_cfg.get("type"),
@@ -194,6 +196,7 @@ def describe_sweep(
         ("latent_dim", "Latent Dim"),
         ("noise_std", "Noise Std"),
         ("beta", "Beta"),
+        ("kl_warmup_epochs", "KL Warmup"),
         ("head_type", "Head"),
         ("trials", "Trials"),
         ("optimizer", "Optimizer"),
@@ -249,6 +252,7 @@ def describe_run(
         ("latent_dim", "Latent Dim"),
         ("noise_std", "Noise Std"),
         ("beta", "Beta"),
+        ("kl_warmup_epochs", "KL Warmup"),
         ("head_type", "Head Type"),
         ("optimizer", "Optimizer"),
         ("lr", "LR"),
@@ -413,6 +417,8 @@ def _build_sweep_curves_figure(
 
         xs_val: list[float] = []
         ys_val: list[float] = []
+        xs_kl: list[float] = []
+        ys_kl: list[float] = []
         xs_tr: list[float] = []
         ys_tr: list[float] = []
         for idx, row in enumerate(rows, start=1):
@@ -420,6 +426,9 @@ def _build_sweep_curves_figure(
             if val_key and isinstance(row.get(val_key), (int, float)):
                 xs_val.append(x)
                 ys_val.append(float(row[val_key]))
+            if isinstance(row.get("val_kl"), (int, float)):
+                xs_kl.append(x)
+                ys_kl.append(float(row["val_kl"]))
             if train_key and isinstance(row.get(train_key), (int, float)):
                 xs_tr.append(x)
                 ys_tr.append(float(row[train_key]))
@@ -431,6 +440,8 @@ def _build_sweep_curves_figure(
                 "x_label": "Epoch" if x_key in (None, "epoch") else "Step",
                 "xs_val": xs_val,
                 "ys_val": ys_val,
+                "xs_kl": xs_kl,
+                "ys_kl": ys_kl,
                 "xs_tr": xs_tr,
                 "ys_tr": ys_tr,
             }
@@ -440,10 +451,17 @@ def _build_sweep_curves_figure(
     if not val_series:
         return None
 
+    has_kl = any(bool(s["ys_kl"]) for s in series)
     has_train = any(bool(s["ys_tr"]) for s in series)
-    fig, axes = plt.subplots(1, 2 if has_train else 1, figsize=(12.5, 4.2) if has_train else (7.5, 4.2))
-    ax_val = axes[0] if has_train else axes
-    ax_tr = axes[1] if has_train else None
+    ncols = 1 + int(has_kl) + int(has_train)
+    width = {1: 7.5, 2: 12.5, 3: 15.5}[ncols]
+    fig, axes = plt.subplots(1, ncols, figsize=(width, 4.2), squeeze=False)
+    ax_val = axes[0, 0]
+    next_ax = 1
+    ax_kl = axes[0, next_ax] if has_kl else None
+    if has_kl:
+        next_ax += 1
+    ax_tr = axes[0, next_ax] if has_train else None
 
     cmap = plt.get_cmap("tab10")
     x_label = val_series[0]["x_label"]
@@ -473,6 +491,9 @@ def _build_sweep_curves_figure(
                 zorder=5,
             )
 
+        if ax_kl is not None and s["ys_kl"]:
+            ax_kl.plot(s["xs_kl"], s["ys_kl"], color=color, linewidth=lw, alpha=alpha, label=rid)
+
         if ax_tr is not None and s["ys_tr"]:
             ax_tr.plot(s["xs_tr"], s["ys_tr"], color=color, linewidth=lw, alpha=alpha, label=rid)
 
@@ -483,6 +504,15 @@ def _build_sweep_curves_figure(
     ax_val.spines["top"].set_visible(False)
     ax_val.spines["right"].set_visible(False)
     ax_val.legend(fontsize=8.5, frameon=False)
+
+    if ax_kl is not None:
+        ax_kl.set_title("Validation KL", fontsize=11, fontweight="semibold")
+        ax_kl.set_xlabel(x_label)
+        ax_kl.set_ylabel("val_kl")
+        ax_kl.grid(True, alpha=0.25)
+        ax_kl.spines["top"].set_visible(False)
+        ax_kl.spines["right"].set_visible(False)
+        ax_kl.legend(fontsize=8.5, frameon=False)
 
     if ax_tr is not None:
         ax_tr.set_title("Train Loss", fontsize=11, fontweight="semibold")
@@ -689,30 +719,52 @@ def show_sweep(
             else (int(active) if active is not None else None)
         )
         sel_val = _resolve_run_metric(run, sel_metric)
-        rows.append(
-            {
-                "run_id": run.get("run_id"),
-                "latent_dim": int(latent_dim) if latent_dim is not None else None,
-                sel_metric: sel_val,
-                "active_units": active_str,
-                "inference_ms_per_img": run.get("inference_ms_per_img"),
-                "total_train_time_sec": run.get("total_train_time_sec"),
-                "peak_gpu_mem_mb": run.get("peak_gpu_mem_mb"),
-                "winner": "★" if winner_id and run.get("run_id") == winner_id else "",
-            }
-        )
+        val_mse = _resolve_run_metric(run, "val_mse")
+        val_kl = _resolve_run_metric(run, "val_kl")
+        row_entry: dict[str, Any] = {
+            "run_id": run.get("run_id"),
+            "latent_dim": int(latent_dim) if latent_dim is not None else None,
+            "beta": run.get("beta"),
+            "kl_warmup_epochs": run.get("kl_warmup_epochs"),
+            sel_metric: sel_val,
+            "active_units": active_str,
+            "inference_ms_per_img": run.get("inference_ms_per_img"),
+            "total_train_time_sec": run.get("total_train_time_sec"),
+            "peak_gpu_mem_mb": run.get("peak_gpu_mem_mb"),
+            "winner": "★" if winner_id and run.get("run_id") == winner_id else "",
+        }
+        if sel_metric != "val_mse":
+            row_entry["val_mse"] = val_mse
+        if sel_metric != "val_kl":
+            row_entry["val_kl"] = val_kl
+        rows.append(row_entry)
 
     cols = [
         ("run_id", "Run ID"),
         ("latent_dim", "Latent Dim"),
-        (sel_metric, sel_metric.upper() if sel_metric == "val_mse" else sel_metric),
+        ("beta", "Beta"),
+        ("kl_warmup_epochs", "Warmup"),
+        (
+            sel_metric,
+            "VAL -ELBO (b=1)"
+            if sel_metric == "val_neg_elbo_beta1"
+            else (sel_metric.upper() if sel_metric == "val_mse" else sel_metric),
+        ),
+        ("val_mse", "VAL MSE"),
+        ("val_kl", "VAL KL"),
         ("active_units", "Active Units"),
         ("inference_ms_per_img", "Inf (ms/img)"),
         ("total_train_time_sec", "Train Time (s)"),
         ("peak_gpu_mem_mb", "Peak GPU (MB)"),
         ("winner", "Winner"),
     ]
-    cols = [(k, h) for k, h in cols if k in ("run_id", sel_metric) or any(r.get(k) not in (None, "") for r in rows)]
+    seen_keys: set[str] = set()
+    cols = [
+        (k, h)
+        for k, h in cols
+        if not (k in seen_keys or seen_keys.add(k))
+        and (k in ("run_id", sel_metric) or any(r.get(k) not in (None, "") for r in rows))
+    ]
 
     footnote = None
     if winner_id:
@@ -733,7 +785,14 @@ def show_sweep(
         subtitle=subtitle,
         footnote=footnote,
         formatters={
-            sel_metric: lambda v: f"{float(v):.5f}" if isinstance(v, (int, float)) else str(v),
+            sel_metric: (
+                (lambda v: f"{float(v):.2f}" if isinstance(v, (int, float)) else str(v))
+                if sel_metric in ("val_neg_elbo_beta1", "val_kl", "val_recon_loss")
+                else (lambda v: f"{float(v):.5f}" if isinstance(v, (int, float)) else str(v))
+            ),
+            "val_mse": lambda v: f"{float(v):.5f}" if isinstance(v, (int, float)) else str(v),
+            "val_kl": lambda v: f"{float(v):.2f}" if isinstance(v, (int, float)) else str(v),
+            "beta": lambda v: f"{float(v):.2f}" if isinstance(v, (int, float)) else str(v),
             "inference_ms_per_img": lambda v: f"{float(v):.3f}" if isinstance(v, (int, float)) else str(v),
             "total_train_time_sec": lambda v: f"{float(v):.1f}" if isinstance(v, (int, float)) else str(v),
             "peak_gpu_mem_mb": lambda v: f"{float(v):.1f}" if isinstance(v, (int, float)) else str(v),

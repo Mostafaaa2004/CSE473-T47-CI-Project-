@@ -1,0 +1,28 @@
+run_id: "m1_vae_d32_b1_wu"
+task: "vae"
+seed: 47
+
+model:
+  type: "conv_vae"
+  encoder_channels: [32, 64, 128, 256]
+  latent_dim: 32
+  leaky_relu_slope: 0.2
+
+loss:
+  type: "vae_elbo"
+  beta: 1.0
+  recon_type: "mse"
+
+optimizer:
+  type: "adam"
+  lr: 1.0e-3
+
+scheduler:
+  type: "none"
+
+train:
+  epochs: 40
+  batch_size: 128
+  kl_warmup_epochs: 10
+  noise_std: 0.0
+  num_workers: 2

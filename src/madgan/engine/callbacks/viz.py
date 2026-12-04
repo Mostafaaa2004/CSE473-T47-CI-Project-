@@ -218,9 +218,17 @@ class ReconGridArtifactCallback(Callback):
             atomic_write_file(p, _write_png)
 
         if self.figures_dir is not None and state.history:
+            has_elbo = any("val_neg_elbo_beta1" in row for row in state.history)
             curves_path = save_loss_curves_png(
                 state.history,
                 self.figures_dir / f"{run_id}_curves.png",
+                val_key="val_neg_elbo_beta1" if has_elbo else "val_mse",
+                ylabel="Per-Image -ELBO (beta=1)" if has_elbo else "Per-Pixel MSE ([0, 1])",
+                title=(
+                    "VAE Training Loss & Clean VAL -ELBO (beta=1)"
+                    if has_elbo
+                    else "Autoencoder Reconstruction Loss"
+                ),
             )
             if curves_path is not None:
                 state.eval_artifacts["curves_png"] = str(curves_path)
@@ -290,7 +298,11 @@ class LiveNotebookCallback(Callback):
 
         epochs_x = [int(row.get("epoch", i + 1)) for i, row in enumerate(state.history)]
         tr_y = [float(row.get("train_loss", 0.0)) for row in state.history]
-        val_key = "val_mse" if "val_mse" in state.history[0] else "val_loss"
+        val_key = (
+            "val_neg_elbo_beta1"
+            if "val_neg_elbo_beta1" in state.history[0]
+            else ("val_mse" if "val_mse" in state.history[0] else "val_loss")
+        )
         val_y = [float(row.get(val_key, 0.0)) for row in state.history]
         latent_dim = int(val_metrics.get("latent_dim") or 0)
 
@@ -455,12 +467,15 @@ class TensorBoardCallback(Callback):
 
         step = int(state.global_step) if state.global_step > 0 else int(state.epoch)
         self.writer.add_scalar("progress/epoch", float(state.epoch), global_step=step)
-        if state.history and "train_loss" in state.history[-1]:
-            self.writer.add_scalar(
-                format_tb_tag("train_loss"),
-                float(state.history[-1]["train_loss"]),
-                global_step=step,
-            )
+        if state.history:
+            last_hist = state.history[-1]
+            for tr_k in ("train_loss", "train_recon_loss", "train_kl", "effective_beta"):
+                if tr_k in last_hist and isinstance(last_hist[tr_k], (int, float)):
+                    self.writer.add_scalar(
+                        format_tb_tag(tr_k),
+                        float(last_hist[tr_k]),
+                        global_step=step,
+                    )
 
         for key, value in val_metrics.items():
             if key == "confusion_matrix":

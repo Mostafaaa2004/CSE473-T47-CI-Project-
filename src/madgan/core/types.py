@@ -123,12 +123,13 @@ class RunResult:
 
         resolved_val = val_key
         if resolved_val is None:
-            for cand in ("val_mse", "val_neg_elbo_beta1", "val_macro_f1", "val_top1_acc", "val_loss"):
+            for cand in ("val_neg_elbo_beta1", "val_mse", "val_macro_f1", "val_top1_acc", "val_loss"):
                 if any(cand in r for r in hist):
                     resolved_val = cand
                     break
 
         has_active = any("active_units" in r for r in hist)
+        has_kl = any("val_kl" in r or "train_kl" in r for r in hist)
         latent_dim = self.metrics.get("latent_dim") or (self.summary or {}).get("latent_dim")
         if has_active and not latent_dim:
             for r in reversed(hist):
@@ -137,11 +138,12 @@ class RunResult:
                     break
         show_active_panel = bool(has_active and latent_dim)
 
-        ncols = 2 if show_active_panel else 1
+        ncols = 1 + int(has_kl) + int(show_active_panel)
+        default_w = {1: 6.8, 2: 11.0, 3: 14.5}[ncols]
         fig, axes = plt.subplots(
             1,
             ncols,
-            figsize=figsize or (11.0 if show_active_panel else 6.8, 4.0),
+            figsize=figsize or (default_w, 4.0),
             squeeze=False,
         )
         ax_main = axes[0, 0]
@@ -173,8 +175,37 @@ class RunResult:
         if ax_main.get_legend_handles_labels()[0]:
             ax_main.legend()
 
+        next_col = 1
+        if has_kl:
+            ax_kl = axes[0, next_col]
+            next_col += 1
+            tr_kl = [(x, r["train_kl"]) for x, r in zip(xs, hist) if "train_kl" in r]
+            va_kl = [(x, r["val_kl"]) for x, r in zip(xs, hist) if "val_kl" in r]
+            if tr_kl:
+                ax_kl.plot(
+                    [p[0] for p in tr_kl],
+                    [p[1] for p in tr_kl],
+                    label="train_kl",
+                    marker="o",
+                    markersize=4,
+                )
+            if va_kl:
+                ax_kl.plot(
+                    [p[0] for p in va_kl],
+                    [p[1] for p in va_kl],
+                    label="val_kl",
+                    marker="s",
+                    markersize=4,
+                )
+            ax_kl.set_xlabel(x_label)
+            ax_kl.set_ylabel("KL Divergence")
+            ax_kl.set_title("KL Divergence")
+            ax_kl.grid(True, alpha=0.3)
+            if ax_kl.get_legend_handles_labels()[0]:
+                ax_kl.legend()
+
         if show_active_panel:
-            ax_act = axes[0, 1]
+            ax_act = axes[0, next_col]
             act_pts = [
                 (x, 100.0 * float(r["active_units"]) / float(latent_dim))
                 for x, r in zip(xs, hist)
