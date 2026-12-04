@@ -251,10 +251,11 @@ class ImageNet10DataModule(SerializableMixin):
             show=show,
         )
 
-    def describe(self) -> DisplayTable:
+    def describe(self, *, per_class: bool = False) -> DisplayTable:
         """Return a clean summary table describing dataset configuration and loaded splits."""
         source = "in-memory dict" if isinstance(self.archive_path, dict) else str(self.archive_path)
         rows: list[dict[str, Any]] = [{"field": "Source", "value": source}]
+        subtables: list[DisplayTable] = []
 
         if self._npz_data is None:
             rows.append({"field": "Status", "value": "not loaded (call .setup())"})
@@ -286,6 +287,67 @@ class ImageNet10DataModule(SerializableMixin):
             else:
                 rows.append({"field": "Image Storage", "value": f"encoded bytes ({len(images):,} items)"})
 
+            if per_class:
+                from madgan.data.viz import _resolve_class_names
+
+                labels = np.asarray(data["labels"], dtype=np.int64)
+                tr_lbls = labels[np.asarray(data["train_idx"], dtype=np.int64)]
+                va_lbls = labels[np.asarray(data["val_idx"], dtype=np.int64)]
+                te_lbls = labels[np.asarray(data["test_idx"], dtype=np.int64)]
+                t10_lbls = labels[np.asarray(data["train_10pct_idx"], dtype=np.int64)]
+                class_ids = list(range(self.num_classes))
+                class_map = _resolve_class_names(None, class_ids)
+
+                class_rows: list[dict[str, Any]] = []
+                for cls_id in class_ids:
+                    n_tr = int(np.sum(tr_lbls == cls_id))
+                    n_va = int(np.sum(va_lbls == cls_id))
+                    n_te = int(np.sum(te_lbls == cls_id))
+                    n_10 = int(np.sum(t10_lbls == cls_id))
+                    class_rows.append(
+                        {
+                            "label": cls_id,
+                            "class_name": class_map.get(cls_id, f"class_{cls_id}"),
+                            "train": n_tr,
+                            "val": n_va,
+                            "test": n_te,
+                            "train_10pct": n_10,
+                            "total": n_tr + n_va + n_te,
+                        }
+                    )
+                class_rows.append(
+                    {
+                        "label": "—",
+                        "class_name": "TOTAL",
+                        "train": sum(r["train"] for r in class_rows),
+                        "val": sum(r["val"] for r in class_rows),
+                        "test": sum(r["test"] for r in class_rows),
+                        "train_10pct": sum(r["train_10pct"] for r in class_rows),
+                        "total": sum(r["total"] for r in class_rows),
+                    }
+                )
+                count_fmt = {
+                    col: (lambda v: f"{int(v):,}" if isinstance(v, int) else str(v))
+                    for col in ("train", "val", "test", "train_10pct", "total")
+                }
+                subtables.append(
+                    DisplayTable(
+                        class_rows,
+                        columns=[
+                            ("label", "Label"),
+                            ("class_name", "Class"),
+                            ("train", "Train"),
+                            ("val", "Val"),
+                            ("test", "Test"),
+                            ("train_10pct", "Train 10%"),
+                            ("total", "Total"),
+                        ],
+                        title="Per-Class Split Counts",
+                        formatters=count_fmt,
+                        highlight_row=lambda r: r.get("class_name") == "TOTAL",
+                    )
+                )
+
         rows.extend(
             [
                 {"field": "Batch Size", "value": self.batch_size},
@@ -299,6 +361,7 @@ class ImageNet10DataModule(SerializableMixin):
             rows,
             columns=[("field", "Property"), ("value", "Value")],
             title="ImageNet10DataModule",
+            subtables=subtables,
         )
 
     def _repr_html_(self) -> str:

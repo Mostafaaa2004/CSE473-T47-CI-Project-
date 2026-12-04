@@ -289,10 +289,11 @@ def describe(
     only: str | Iterable[str] | None = None,
     results_root: str | Path | None = None,
     data_root: str | Path | None = None,
+    per_class: bool = False,
 ) -> Any:
     """Read-only inspection of a DataModule, MadGanModule, sweep YAML, or run config."""
     if hasattr(target, "describe") and callable(target.describe):
-        return target.describe()
+        return target.describe(per_class=per_class) if per_class else target.describe()
     if hasattr(target, "summary") and hasattr(target, "num_parameters"):
         return target.summary()
     if _detect_is_sweep(target):

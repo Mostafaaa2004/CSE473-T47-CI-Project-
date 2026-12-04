@@ -307,3 +307,43 @@ def test_show_sweep_unified_curves_and_recon_figures(tmp_path: Path) -> None:
     assert fig_recon is not None
     assert len(fig_recon.axes) == 3  # Original + 2 runs
     plt.close(fig_recon)
+
+
+def test_datamodule_describe_per_class_and_lazy_preprocessing_cli() -> None:
+    import subprocess
+    import sys
+
+    dm = _make_synthetic_dm()
+    tbl = dm.describe(per_class=True)
+    assert isinstance(tbl, DisplayTable)
+    assert len(tbl.subtables) == 1
+    sub = tbl.subtables[0]
+    assert sub.title == "Per-Class Split Counts"
+    assert len(sub) == 11  # 10 classes + TOTAL
+    assert sub[0]["train"] == 2
+    assert sub[0]["val"] == 1
+    assert sub[0]["test"] == 1
+    assert sub[0]["train_10pct"] == 1
+    assert sub[0]["total"] == 4
+    assert sub[-1]["class_name"] == "TOTAL"
+    assert sub[-1]["train"] == 20
+    assert sub[-1]["val"] == 10
+    assert sub[-1]["test"] == 10
+    assert sub[-1]["total"] == 40
+
+    tbl_via_mg = mg.describe(dm, per_class=True)
+    assert len(tbl_via_mg.subtables) == 1
+    assert "Per-Class Split Counts" in tbl_via_mg._repr_html_()
+
+    from madgan.data.preprocessing import build_subset, run_smoke_test, verify_dataset
+
+    assert callable(build_subset) and callable(run_smoke_test) and callable(verify_dataset)
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "madgan.data.preprocessing", "--smoke-test"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "RuntimeWarning" not in proc.stderr
+    assert "SMOKE TEST PASSED" in proc.stdout
