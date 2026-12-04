@@ -46,6 +46,14 @@ This document justifies every architectural hyperparameter, preprocessing consta
 - **Active latent unit threshold (`var > 0.01`):** Matches the project brief specification (p. 3): a latent dimension $i$ is active iff $\operatorname{Var}_{x \in \text{VAL}}(z_i(x)) > 0.01$.
 - **Configurable AE winner selection (`selection_metric`):** `val_mse` is supported alongside `val_probe_macro_f1` and `manual_run_id` because `d=512` can trivially achieve the lowest raw pixel MSE due to wider bottleneck capacity without necessarily producing the best semantic representation.
 
+### 2.4 Variational Autoencoder (`ConvVAE`, `VAELoss` & KL Warm-Up)
+
+- **Dual bottleneck (`fc_mu`, `fc_logvar`) with `logvar_clamp=(-10.0, 10.0)`:** Reuses the identical `ConvEncoder` / `ConvDecoder` backbone while projecting `encoder.out_dim` into Gaussian posterior parameters `(mu, logvar)`. Clamping `logvar` avoids `exp(0.5 * logvar)` overflow early in training and stabilizes reparameterization (`z = mu + exp(0.5 * logvar) * eps` in `train()`, deterministic `mu` in `eval()` and `extract_features()`).
+- **Consistent per-image ELBO scaling (`F.mse_loss(..., reduction="sum") / batch_n` + closed-form KL):** Summing squared error per image (rather than averaging over $3 \times 64 \times 64 = 12{,}288$ coordinates) puts reconstruction loss on the exact same per-image scale as the $d$-dimensional closed-form KL divergence $\sum_{j=1}^d D_{\text{KL}}(q(z_j|x)\,\|\,\mathcal{N}(0, 1))$, preventing posterior collapse that occurs when element-averaged MSE (~0.01) is paired with unscaled summed KL (~100).
+- **Fixed $\beta = 1.0$ validation ELBO (`val_neg_elbo_beta1`) for fair selection:** Training may optimize any $\beta$ (`0.25`, `1.0`, `4.0`) or linear warm-up schedule (`KLWarmupCallback`), while validation (`VAEELBOMetric` and `validation_step`) always reports the standard $\beta = 1.0$ negative ELBO alongside raw `val_mse` and `val_kl` so runs across different $\beta$ settings remain directly comparable.
+- **Linear KL warm-up (`KLWarmupCallback`, priority `15`):** Ramps effective $\beta$ linearly from `1 / warmup_epochs` to `target_beta` across the opening epochs (`on_epoch_begin`) and persists `current_beta` via `state_dict()` / `load_state_dict()` for deterministic crash/resume parity.
+- **One-factor-at-a-time VAE sweep (`configs/sweeps/m1_vae_sweep.yaml`):** 6 canonical configs sweep `latent_dim` (`32`, `128`, `512` at $\beta=1.0$ with `kl_warmup_epochs=10`), KL weight ($\beta \in \{0.25, 4.0\}$ at `d=128` with warm-up), and warm-up ablation (`kl_warmup_epochs=0` vs. `10` at `d=128, beta=1.0`).
+
 ---
 
 ## 3. Downstream Classifiers & Probes (`src/madgan/models/classifiers.py`, `src/madgan/models/probes.py`)
