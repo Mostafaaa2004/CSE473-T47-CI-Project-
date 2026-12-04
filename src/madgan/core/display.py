@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import html
-from typing import Any, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 
 def _format_cell(val: Any) -> str:
@@ -41,6 +41,8 @@ class DisplayTable(list):
         subtitle: str | None = None,
         footnote: str | None = None,
         subtables: Sequence[DisplayTable] | None = None,
+        formatters: Mapping[str, Callable[[Any], str]] | None = None,
+        highlight_row: Callable[[dict[str, Any]], bool] | None = None,
     ) -> None:
         super().__init__(rows)
         self.columns: list[tuple[str, str]] | None = (
@@ -50,6 +52,17 @@ class DisplayTable(list):
         self.subtitle = subtitle
         self.footnote = footnote
         self.subtables: list[DisplayTable] = list(subtables) if subtables else []
+        self.formatters: dict[str, Callable[[Any], str]] = (
+            dict(formatters) if formatters is not None else {}
+        )
+        self.highlight_row = highlight_row
+
+    def _render_cell(self, key: str, val: Any) -> str:
+        if val is None or val == "":
+            return "—"
+        if key in self.formatters:
+            return str(self.formatters[key](val))
+        return _format_cell(val)
 
     def _effective_columns(self) -> list[tuple[str, str]]:
         if self.columns is not None:
@@ -95,11 +108,16 @@ class DisplayTable(list):
                 )
             parts.append("</tr></thead><tbody>")
             for idx, row in enumerate(self):
-                bg = "background:rgba(128,128,128,0.05);" if idx % 2 == 1 else ""
+                if self.highlight_row is not None and self.highlight_row(row):
+                    bg = "background:rgba(46,160,67,0.14);font-weight:600;"
+                elif idx % 2 == 1:
+                    bg = "background:rgba(128,128,128,0.05);"
+                else:
+                    bg = ""
                 parts.append(f'<tr style="{bg}">')
                 for (key, _header), is_num in zip(cols, numeric_flags):
                     align = "right" if is_num else "left"
-                    cell = html.escape(_format_cell(row.get(key)))
+                    cell = html.escape(self._render_cell(key, row.get(key)))
                     parts.append(
                         f'<td style="text-align:{align};padding:5px 12px;'
                         "border-bottom:1px solid rgba(128,128,128,0.22);"
@@ -136,7 +154,7 @@ class DisplayTable(list):
             lines.append("| " + " | ".join(headers) + " |")
             lines.append("|" + "|".join(aligns) + "|")
             for row in self:
-                cells = [_format_cell(row.get(key)) for key, _ in cols]
+                cells = [self._render_cell(key, row.get(key)) for key, _ in cols]
                 lines.append("| " + " | ".join(cells) + " |")
         if self.footnote:
             lines.append(self.footnote)
@@ -155,7 +173,7 @@ class DisplayTable(list):
         else:
             numeric_flags = [_is_numeric_col(self, key) for key, _ in cols]
             rendered_rows = [
-                [_format_cell(row.get(key)) for key, _ in cols] for row in self
+                [self._render_cell(key, row.get(key)) for key, _ in cols] for row in self
             ]
             widths = [
                 max(len(h), *(len(r[i]) for r in rendered_rows))
@@ -191,4 +209,20 @@ class DisplayTable(list):
         return pd.DataFrame.from_records(records)
 
 
-__all__ = ["DisplayTable"]
+class RichText(str):
+    """A ``str`` subclass that renders an attached rich HTML object in notebooks."""
+
+    _html_obj: Any
+
+    def __new__(cls, text: str, *, html_obj: Any = None) -> RichText:
+        obj = super().__new__(cls, text)
+        obj._html_obj = html_obj
+        return obj
+
+    def _repr_html_(self) -> str:
+        if self._html_obj is not None and hasattr(self._html_obj, "_repr_html_"):
+            return str(self._html_obj._repr_html_())
+        return f"<pre>{html.escape(str(self))}</pre>"
+
+
+__all__ = ["DisplayTable", "RichText"]

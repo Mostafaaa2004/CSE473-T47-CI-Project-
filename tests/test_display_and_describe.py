@@ -10,8 +10,12 @@ import numpy as np
 import pytest
 
 import madgan as mg
-from madgan.core.display import DisplayTable
+from madgan.core.display import DisplayTable, RichText
 from madgan.core.types import RunResult
+from madgan.experiments.describe import (
+    _build_sweep_curves_figure,
+    _build_sweep_recon_figure,
+)
 
 
 def _make_synthetic_dm() -> mg.ImageNet10DataModule:
@@ -174,4 +178,131 @@ def test_status_and_show_sweep_display_table(tmp_path: Path) -> None:
     tbl = mg.show_sweep(summary, results_root=res_root, show_images=False)
     assert isinstance(tbl, DisplayTable)
     assert tbl[0]["winner"] == "★"
-    assert "★" in tbl._repr_html_()
+    html_tbl = tbl._repr_html_()
+    assert "★" in html_tbl
+    assert "0.02500" in html_tbl
+    assert "0.120" in html_tbl
+    assert "120.0" in html_tbl
+    assert "rgba(46,160,67,0.14)" in html_tbl
+
+
+def test_model_summary_and_datamodule_describe_html(tmp_path: Path) -> None:
+    ae = mg.ConvAE(
+        encoder=mg.ConvEncoder(channels=(32, 64, 128, 256)),
+        decoder=mg.ConvDecoder(latent_dim=128, channels=(256, 128, 64, 32)),
+        latent_dim=128,
+    )
+    summary = ae.summary(input_size=(3, 64, 64))
+    assert isinstance(summary, str)
+    assert isinstance(summary, RichText)
+    assert "ConvAE Summary" in summary
+    assert "Total params:" in summary
+    html_out = summary._repr_html_()
+    assert "<table" in html_out
+    assert "encoder" in html_out
+    assert "decoder" in html_out
+    assert "fc_z" in html_out
+    assert "2,429,955" in html_out
+
+    unloaded = mg.ImageNet10DataModule(tmp_path / "missing.npz")
+    unloaded_tbl = unloaded.describe()
+    assert isinstance(unloaded_tbl, DisplayTable)
+    assert "not loaded" in unloaded._repr_html_()
+
+    dm = _make_synthetic_dm()
+    dm_tbl = mg.describe(dm)
+    assert isinstance(dm_tbl, DisplayTable)
+    dm_html = dm._repr_html_()
+    assert "<table" in dm_html
+    assert "TRAIN=20 | TRAIN_10%=10 | VAL=10 | TEST=10 (locked)" in dm_html
+
+
+def test_interrupted_progress_in_status_and_describe(tmp_path: Path) -> None:
+    import torch
+
+    res_root = tmp_path / "res"
+    d512_dir = res_root / "artifacts" / "m1_ae_d512"
+    d512_dir.mkdir(parents=True)
+    torch.save(
+        {
+            "train_state": {
+                "epoch": 18,
+                "global_step": 1620,
+                "monitor_name": "val_mse",
+                "best_metric": 0.00812,
+            },
+            "extra": {"task": "ae", "model_type": "conv_ae"},
+        },
+        d512_dir / "last.pt",
+    )
+
+    d32_dir = res_root / "artifacts" / "m1_ae_d32"
+    d32_dir.mkdir(parents=True)
+    (d32_dir / "history.csv").write_text(
+        "epoch,global_step,train_mse,val_clean_mse\n"
+        "1,10,0.05,0.04\n"
+        "12,120,0.02,0.0195\n",
+        encoding="utf-8",
+    )
+
+    st = mg.status(results_root=res_root)
+    by_id = {r["run_id"]: r for r in st}
+    assert by_id["m1_ae_d512"]["status"] == "interrupted"
+    assert by_id["m1_ae_d512"]["epoch"] == 18
+    assert by_id["m1_ae_d512"]["global_step"] == 1620
+    assert by_id["m1_ae_d32"]["status"] == "interrupted"
+    assert by_id["m1_ae_d32"]["epoch"] == 12
+    assert by_id["m1_ae_d32"]["best_metric_value"] == pytest.approx(0.0195)
+
+    sweep_tbl = mg.describe("configs/sweeps/m1_ae_sweep.yaml", results_root=res_root)
+    sw_by_id = {r["run_id"]: r for r in sweep_tbl}
+    assert sw_by_id["m1_ae_d512"]["progress"] == "ep 18/40 (step 1620)"
+    assert sw_by_id["m1_ae_d32"]["progress"] == "ep 12/40 (step 120)"
+    assert sw_by_id["m1_ae_d128"]["progress"] == "0/40 ep"
+    assert "Progress" in sweep_tbl._repr_html_()
+
+
+def test_show_sweep_unified_curves_and_recon_figures(tmp_path: Path) -> None:
+    from PIL import Image
+
+    res_root = tmp_path / "res"
+    run1_dir = res_root / "artifacts" / "m1_ae_d128"
+    run2_dir = res_root / "artifacts" / "m1_ae_d512"
+    run1_dir.mkdir(parents=True)
+    run2_dir.mkdir(parents=True)
+
+    (run1_dir / "history.csv").write_text(
+        "epoch,train_mse,val_clean_mse\n1,0.05,0.04\n2,0.03,0.025\n",
+        encoding="utf-8",
+    )
+    (run2_dir / "history.csv").write_text(
+        "epoch,train_loss,val_mse\n1,0.04,0.03\n2,0.02,0.007\n",
+        encoding="utf-8",
+    )
+
+    grid = Image.new("RGB", (684, 140), color=(255, 255, 255))
+    grid.save(run1_dir / "recon_grid.png")
+    grid.save(run2_dir / "recon_grid.png")
+
+    runs = [
+        {
+            "run_id": "m1_ae_d128",
+            "val_metrics": {"val_mse": 0.025},
+            "recon_grid_rel_path": "artifacts/m1_ae_d128/recon_grid.png",
+        },
+        {
+            "run_id": "m1_ae_d512",
+            "val_metrics": {"val_mse": 0.007},
+            "recon_grid_rel_path": "artifacts/m1_ae_d512/recon_grid.png",
+        },
+    ]
+
+    fig_curves = _build_sweep_curves_figure(runs, res_root, "val_mse", "m1_ae_d512")
+    assert fig_curves is not None
+    assert len(fig_curves.axes) == 2
+    plt.close(fig_curves)
+
+    fig_recon = _build_sweep_recon_figure(runs, res_root, "val_mse", "m1_ae_d512")
+    assert fig_recon is not None
+    assert len(fig_recon.axes) == 3  # Original + 2 runs
+    plt.close(fig_recon)
