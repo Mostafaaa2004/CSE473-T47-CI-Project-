@@ -15,7 +15,7 @@ from madgan.data.dataset import (
 )
 from madgan.data.latents import LatentDataModule, LatentScaler
 from madgan.data.preprocessing import build_subset, verify_dataset, verify_splits
-from madgan.data.viz import preview
+from madgan.data.viz import preview, preview_reconstructions
 
 __all__ = [
     "ImageNet10DataModule",
@@ -31,6 +31,7 @@ __all__ = [
     "load_npz_dataset",
     "make_dataloaders",
     "preview",
+    "preview_reconstructions",
     "seed_worker",
     "uint8_hwc_to_float_chw",
     "verify_dataset",

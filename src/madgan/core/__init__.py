@@ -16,6 +16,7 @@ from madgan.core.config import (
     resolve_run_id_with_overrides,
     validate_config,
 )
+from madgan.core.display import DisplayTable
 from madgan.core.io import atomic_write_file, sha256_file
 from madgan.core.registry import (
     CALLBACKS,
@@ -34,6 +35,7 @@ from madgan.core.types import LatentOutput, RunResult, StepOutput, TrainState
 __all__ = [
     "CALLBACKS",
     "DEFAULT_BASE_CONFIG_PATH",
+    "DisplayTable",
     "HEADS",
     "LOSSES",
     "LatentOutput",

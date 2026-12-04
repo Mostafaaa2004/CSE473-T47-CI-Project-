@@ -258,6 +258,35 @@ class BaseAutoencoder(MadGanModule, ABC):
             x_recon=x_recon,
         )
 
+    def preview_reconstructions(
+        self,
+        data: Any,
+        *,
+        split: str = "val",
+        allow_test: bool = False,
+        seed: int | None = None,
+        class_names: Any = None,
+        device: str | torch.device = "auto",
+        figsize: tuple[float, float] | None = None,
+        save_path: str | Path | None = None,
+        show: bool = True,
+    ) -> Any:
+        """Display or save a 2-row comparison of Original vs. Reconstructed images."""
+        from madgan.data.viz import preview_reconstructions as _preview_reconstructions
+
+        return _preview_reconstructions(
+            self,
+            data,
+            split=split,
+            allow_test=allow_test,
+            seed=seed,
+            class_names=class_names,
+            device=device,
+            figsize=figsize,
+            save_path=save_path,
+            show=show,
+        )
+
 
 class BaseClassifier(MadGanModule):
     """Capability base for image classifiers and frozen latent probes."""

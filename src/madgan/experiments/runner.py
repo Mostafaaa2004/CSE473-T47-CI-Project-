@@ -19,6 +19,7 @@ from madgan.core.config import (
     resolve_run_id_with_overrides,
 )
 from madgan.core.io import atomic_write_file
+from madgan.core.display import DisplayTable
 from madgan.core.seed import set_seed
 from madgan.core.types import LatentOutput, RunResult
 from madgan.data.datamodule import ImageNet10DataModule
@@ -35,6 +36,7 @@ from madgan.engine.callbacks import (
 )
 from madgan.engine.callbacks.viz import (
     _collect_val_class_batch,
+    _is_notebook_environment,
     save_loss_curves_png,
     stitch_recon_grid,
 )
@@ -635,9 +637,29 @@ def status(
                     entry[key] = val
 
     rows = [by_id[k] for k in sorted(by_id.keys())]
+    table = DisplayTable(
+        rows,
+        columns=[
+            ("run_id", "Run ID"),
+            ("status", "Status"),
+            ("task", "Task"),
+            ("model_type", "Model"),
+            ("epoch", "Epoch"),
+            ("global_step", "Step"),
+            ("best_metric_name", "Metric"),
+            ("best_metric_value", "Best Value"),
+            ("has_done_json", "Done"),
+        ],
+        title="Run Status",
+    )
     if print_table:
-        print(format_status_table(rows))
-    return rows
+        if _is_notebook_environment():
+            from IPython.display import display
+
+            display(table)
+        else:
+            print(format_status_table(rows))
+    return table
 
 
 def _locate_run_dir(artifacts_dir: Path, run_id: str) -> Path:

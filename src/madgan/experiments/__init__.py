@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from madgan.experiments.describe import describe, describe_run, describe_sweep, show_sweep
 from madgan.experiments.evaluate import evaluate_checkpoint, resolve_eval_datamodule
 from madgan.experiments.report import (
     TABLE_1_1_SPEC,
@@ -34,6 +35,9 @@ __all__ = [
     "TableSpec",
     "apply_trial_overrides",
     "build_adaptive_table",
+    "describe",
+    "describe_run",
+    "describe_sweep",
     "evaluate_checkpoint",
     "extract_and_cache_latents",
     "finish",
@@ -46,6 +50,7 @@ __all__ = [
     "run_classifier_suite",
     "run_study",
     "select_best_run",
+    "show_sweep",
     "status",
     "summarize_sweep",
 ]
