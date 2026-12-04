@@ -195,7 +195,7 @@
         "batch_size": 64
       }
     ],
-    "_config_path": "D:\\ASU_FOE\\Senior 2\\Fall 26\\Computational imtellegence\\project\\CSE473-T47-CI-Project-\\configs\\m1_cls_resnet18.yaml"
+    "_config_path": "configs\\m1_cls_resnet18.yaml"
   },
   "seed": 47,
   "gpu_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
@@ -205,7 +205,7 @@
   "total_train_time_sec": 866.595,
   "peak_gpu_mem_mb": 2519.38,
   "inference_ms_per_img": 0.956301,
-  "best_checkpoint_path": "D:\\ASU_FOE\\Senior 2\\Fall 26\\Computational imtellegence\\project\\CSE473-T47-CI-Project-\\results\\artifacts\\m1_cls_resnet18\\trials_100pct\\rn_t07\\best.pt",
+  "best_checkpoint_path": "results\\artifacts\\m1_cls_resnet18\\trials_100pct\\rn_t07\\best.pt",
   "best_checkpoint_sha256": "c5c200efe0755200d37af3ff3374a4151027fee4e4e966d3fb27a225ed059921",
   "val_metrics": {
     "val_loss": 0.307767511293091,
