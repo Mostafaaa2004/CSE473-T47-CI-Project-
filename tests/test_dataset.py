@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 
-from src.data.dataset import (
+from madgan.data.dataset import (
     compute_train_channel_stats,
     ensure_local_npz,
     get_one_val_index_per_class,
@@ -81,7 +81,7 @@ def test_dataset_compute_train_channel_stats_and_roundtrip(tmp_path):
     assert all(s > 0.0 for s in std)
 
 
-from src.utils.seed import set_seed
+from madgan.core.seed import set_seed
 
 
 def test_make_dataloaders_augmented_determinism_and_seed_worker():

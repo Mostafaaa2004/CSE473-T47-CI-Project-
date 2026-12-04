@@ -6,9 +6,10 @@ import pytest
 import torch
 import torch.nn as nn
 
-from src.engine.factories import build_optimizer, build_scheduler
-from src.losses import AELoss, build_loss
-from src.models import (
+from madgan.core.types import LatentOutput
+from madgan.engine.checkpoint import save_checkpoint
+from madgan.losses import AELoss, build_loss
+from madgan.models import (
     BaseAutoencoder,
     ConvAE,
     ConvDecoder,
@@ -19,7 +20,7 @@ from src.models import (
     ResNet18Classifier,
     build_model,
 )
-from src.utils.checkpoint import save_checkpoint
+from madgan.optim import build_optimizer, build_scheduler
 
 
 def _assert_all_grads_finite_and_nonzero(model: nn.Module) -> None:
@@ -47,11 +48,12 @@ def test_conv_ae_shapes_contract_and_backward(latent_dim: int):
 
     x = torch.rand(4, 3, 64, 64)
     out = model(x)
-    assert set(out.keys()) == {"x_recon", "z"}
-    assert out["x_recon"].shape == (4, 3, 64, 64)
-    assert out["z"].shape == (4, latent_dim)
-    assert (out["x_recon"] >= 0.0).all() and (out["x_recon"] <= 1.0).all()
-    assert torch.allclose(model.extract_features(x), out["z"])
+    assert isinstance(out, LatentOutput)
+    assert out.x_recon.shape == (4, 3, 64, 64)
+    assert out.z.shape == (4, latent_dim)
+    assert out.mu is None and out.logvar is None
+    assert (out.x_recon >= 0.0).all() and (out.x_recon <= 1.0).all()
+    assert torch.allclose(model.extract_features(x), out.z)
 
     loss_fn = build_loss({"type": "ae_mse"})
     assert isinstance(loss_fn, AELoss)

@@ -1,5 +1,5 @@
 sweep_id: "m1_probes_and_finetune"
-entrypoint: "src.cli.train_cls"
+entrypoint: "madgan.cli"
 
 runs:
   - "configs/m1_probe_linear.yaml"

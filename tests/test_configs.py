@@ -1,4 +1,4 @@
-"""Contract tests for YAML configs, trial budgets, and OS-agnostic sweep launcher."""
+"""Contract tests for YAML configs, trial budgets, notebooks, analysis contracts, and sweep launcher."""
 
 from __future__ import annotations
 
@@ -9,9 +9,14 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
-from src.utils.config import PROJECT_ROOT, get_classes, get_paths, load_base_config, load_config
+import madgan as mg
+from madgan.analysis import latent_analysis
+from madgan.core.config import PROJECT_ROOT, get_classes, get_paths, load_base_config, load_config
+from madgan.data.datamodule import ImageNet10DataModule
+from madgan.models import BaseAutoencoder
 
 
 def test_base_config_structure():
@@ -63,7 +68,7 @@ def test_all_sweep_yamls_and_dry_run():
 
     for sweep_file in sweep_files:
         sweep = yaml.safe_load(sweep_file.read_text(encoding="utf-8"))
-        assert sweep["entrypoint"] in {"src.cli.train_ae", "src.cli.train_cls"}
+        assert sweep["entrypoint"] == "madgan.cli"
         for rel_cfg in sweep["runs"]:
             assert (PROJECT_ROOT / rel_cfg).exists(), f"Missing sweep config: {rel_cfg}"
 
@@ -79,15 +84,17 @@ def test_all_sweep_yamls_and_dry_run():
         text=True,
         check=True,
     )
-    for ae_cfg in ("m1_ae_d128.yaml", "m1_ae_d32.yaml", "m1_ae_d512.yaml", "m1_ae_d128_denoise.yaml"):
-        assert ae_cfg in proc.stdout
+    payload = json.loads(proc.stdout)
+    assert payload["dry_run"] is True
+    run_ids = [r["run_id"] for r in payload["runs"]]
+    assert run_ids == ["m1_ae_d128", "m1_ae_d32", "m1_ae_d512", "m1_ae_d128_denoise"]
 
 
 def test_notebook_01_autoencoder_valid_json_and_imports():
     nb_path = PROJECT_ROOT / "notebooks" / "01_autoencoder.ipynb"
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     assert nb["nbformat"] == 4
-    assert len(nb["cells"]) >= 5
+    assert len(nb["cells"]) >= 6
 
     code_sources = [
         "".join(cell["source"])
@@ -95,19 +102,33 @@ def test_notebook_01_autoencoder_valid_json_and_imports():
         if cell.get("cell_type") == "code"
     ]
     full_code = "\n".join(code_sources)
-    assert "src.trainers" not in full_code
-    assert "from src.config" not in full_code
+    assert "from src." not in full_code
+    assert "import src." not in full_code
+    assert "BRANCH" in code_sources[0]
+    assert "pip" in code_sources[0]
+    assert "autoreload" in code_sources[0]
     assert "configs/sweeps/m1_ae_sweep.yaml" in full_code
 
     for src in code_sources:
-        tree = ast.parse(src)
+        cleaned = "\n".join(
+            line for line in src.splitlines() if not line.lstrip().startswith(("%", "!"))
+        )
+        tree = ast.parse(cleaned)
         for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("src."):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("madgan"):
                 mod = importlib.import_module(node.module)
                 for alias in node.names:
                     assert hasattr(mod, alias.name), (
                         f"Missing {alias.name} in {node.module} referenced by 01_autoencoder.ipynb"
                     )
+            if (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "mg"
+            ):
+                assert hasattr(mg, node.attr), (
+                    f"Missing madgan.{node.attr} referenced in 01_autoencoder.ipynb"
+                )
 
 
 def test_run_study_single_run_filter_and_standalone():
@@ -128,29 +149,30 @@ def test_run_study_single_run_filter_and_standalone():
         text=True,
         check=True,
     )
-    assert "configs/m1_ae_d128.yaml" in filtered.stdout
-    for other in ("m1_ae_d32.yaml", "m1_ae_d512.yaml", "m1_ae_d128_denoise.yaml"):
-        assert other not in filtered.stdout
+    filtered_json = json.loads(filtered.stdout)
+    assert [r["run_id"] for r in filtered_json["runs"]] == ["m1_ae_d128"]
 
-    # 2. Standalone --run without --sweep resolves AE config and train_ae entrypoint.
+    # 2. Standalone --run without --sweep resolves AE config via madgan.cli.
     standalone_ae = subprocess.run(
         [sys.executable, script_path, "--run", "m1_ae_d128", "--dry-run"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "src.cli.train_ae" in standalone_ae.stdout
-    assert "configs/m1_ae_d128.yaml" in standalone_ae.stdout
+    ae_json = json.loads(standalone_ae.stdout)
+    assert ae_json["run_id"] == "m1_ae_d128"
+    assert ae_json["task"] == "ae"
 
-    # 3. Standalone --run with path resolves probe config and train_cls entrypoint.
+    # 3. Standalone --run with path resolves probe config via madgan.cli.
     standalone_cls = subprocess.run(
         [sys.executable, script_path, "--run", "configs/m1_probe_linear.yaml", "--dry-run"],
         capture_output=True,
         text=True,
         check=True,
     )
-    assert "src.cli.train_cls" in standalone_cls.stdout
-    assert "configs/m1_probe_linear.yaml" in standalone_cls.stdout
+    cls_json = json.loads(standalone_cls.stdout)
+    assert cls_json["run_id"] == "m1_probe_linear"
+    assert cls_json["task"] == "probe"
 
     # 4. Invalid --run fails cleanly with non-zero exit code.
     bad = subprocess.run(
@@ -159,3 +181,33 @@ def test_run_study_single_run_filter_and_standalone():
         text=True,
     )
     assert bad.returncode != 0
+
+
+def test_latent_analysis_typed_contracts(tmp_path: Path):
+    dummy_ae = mg.ConvAE(
+        encoder=mg.ConvEncoder(channels=(8, 16, 32, 64)),
+        decoder=mg.ConvDecoder(latent_dim=16, channels=(64, 32, 16, 8)),
+        latent_dim=16,
+    )
+    assert isinstance(dummy_ae, BaseAutoencoder)
+    dummy_dm = ImageNet10DataModule(tmp_path / "missing.npz")
+
+    with pytest.raises(PermissionError, match="split='val'"):
+        latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="test")
+    with pytest.raises(PermissionError, match="split='val'"):
+        latent_analysis.plot_latent_projection(dummy_ae, dummy_dm, tmp_path, split="test")
+
+    with pytest.raises(NotImplementedError):
+        latent_analysis.plot_class_examples(dummy_dm, tmp_path, split="val")
+    with pytest.raises(NotImplementedError):
+        latent_analysis.plot_latent_projection(dummy_ae, dummy_dm, tmp_path, split="val")
+    with pytest.raises(NotImplementedError):
+        latent_analysis.plot_latent_traversals(dummy_ae, dummy_dm, tmp_path, split="val")
+    with pytest.raises(NotImplementedError):
+        latent_analysis.plot_latent_interpolations(dummy_ae, dummy_dm, tmp_path, split="val")
+    with pytest.raises(NotImplementedError):
+        latent_analysis.analyze_class_overlap(dummy_ae, dummy_dm, tmp_path, split="val")
+
+    ns = latent_analysis.parse_args(["--checkpoint", "best.pt"])
+    assert ns.checkpoint == "best.pt"
+    assert ns.split == "val"

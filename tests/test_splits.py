@@ -9,15 +9,15 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from src.preprocessing.build_subset import build_subset, run_smoke_test
-from src.preprocessing.imagenet_io import load_val_ground_truth
-from src.preprocessing.splits import (
+from madgan.core.config import get_classes, load_base_config
+from madgan.data.preprocessing.build_subset import build_subset, run_smoke_test
+from madgan.data.preprocessing.imagenet_io import load_val_ground_truth
+from madgan.data.preprocessing.splits import (
     make_stratified_subset,
     make_stratified_train_val_split,
     verify_splits,
 )
-from src.preprocessing.transforms import compute_train_channel_stats, preprocess_image
-from src.utils.config import get_classes, load_base_config
+from madgan.data.preprocessing.transforms import compute_train_channel_stats, preprocess_image
 
 
 def test_stratified_splits_zero_overlap():
