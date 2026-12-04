@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, Sequence
 
 import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from madgan.core.display import DisplayTable
 from madgan.core.serialization import SerializableMixin
 from madgan.data.dataset import (
     ImageNet10Dataset,
@@ -222,6 +223,86 @@ class ImageNet10DataModule(SerializableMixin):
             [uint8_hwc_to_float_chw(data["images"][int(i)]) for i in indices], axis=0
         )
         return torch.from_numpy(imgs_np)
+
+    def preview(
+        self,
+        *,
+        split: str = "train",
+        samples_per_class: int = 1,
+        allow_test: bool = False,
+        seed: int | None = None,
+        class_names: Mapping[int, str] | Sequence[str] | None = None,
+        figsize: tuple[float, float] | None = None,
+        save_path: str | Path | None = None,
+        show: bool = True,
+    ) -> Any:
+        """Display or save a split-safe grid showing samples from every class."""
+        from madgan.data.viz import preview as _preview
+
+        return _preview(
+            self,
+            split=split,
+            samples_per_class=samples_per_class,
+            allow_test=allow_test,
+            seed=seed,
+            class_names=class_names,
+            figsize=figsize,
+            save_path=save_path,
+            show=show,
+        )
+
+    def describe(self) -> DisplayTable:
+        """Return a clean summary table describing dataset configuration and loaded splits."""
+        source = "in-memory dict" if isinstance(self.archive_path, dict) else str(self.archive_path)
+        rows: list[dict[str, Any]] = [{"field": "Source", "value": source}]
+
+        if self._npz_data is None:
+            rows.append({"field": "Status", "value": "not loaded (call .setup())"})
+        else:
+            data = self._npz_data
+            rows.append(
+                {
+                    "field": "Splits",
+                    "value": (
+                        f"TRAIN={len(data['train_idx']):,} | "
+                        f"TRAIN_10%={len(data['train_10pct_idx']):,} | "
+                        f"VAL={len(data['val_idx']):,} | "
+                        f"TEST={len(data['test_idx']):,} (locked)"
+                    ),
+                }
+            )
+            images = data["images"]
+            if isinstance(images, np.ndarray) and images.ndim >= 3 and np.issubdtype(images.dtype, np.number):
+                h, w = int(images.shape[1]), int(images.shape[2])
+                c = int(images.shape[3]) if images.ndim >= 4 else 1
+                rows.append({"field": "Image Shape", "value": f"{h}x{w}x{c} {images.dtype}"})
+                val_b = min(self.batch_size, len(data["val_idx"]))
+                rows.append(
+                    {
+                        "field": "Tensor Batch",
+                        "value": f"({val_b}, 3, {h}, {w}), float32, [0.00, 1.00]",
+                    }
+                )
+            else:
+                rows.append({"field": "Image Storage", "value": f"encoded bytes ({len(images):,} items)"})
+
+        rows.extend(
+            [
+                {"field": "Batch Size", "value": self.batch_size},
+                {"field": "Label Fraction", "value": f"{int(round(self.label_fraction * 100))}%"},
+                {"field": "Augment Train", "value": self.augment_train},
+                {"field": "Seed", "value": self.seed},
+                {"field": "Classes", "value": self.num_classes},
+            ]
+        )
+        return DisplayTable(
+            rows,
+            columns=[("field", "Property"), ("value", "Value")],
+            title="ImageNet10DataModule",
+        )
+
+    def _repr_html_(self) -> str:
+        return self.describe()._repr_html_()
 
 
 __all__ = ["ImageNet10DataModule"]

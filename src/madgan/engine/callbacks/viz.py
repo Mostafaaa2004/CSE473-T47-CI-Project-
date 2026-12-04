@@ -453,7 +453,8 @@ class TensorBoardCallback(Callback):
         if not self.enabled or self.writer is None:
             return
 
-        step = int(state.epoch) if state.epoch > 0 else int(state.global_step)
+        step = int(state.global_step) if state.global_step > 0 else int(state.epoch)
+        self.writer.add_scalar("progress/epoch", float(state.epoch), global_step=step)
         if state.history and "train_loss" in state.history[-1]:
             self.writer.add_scalar(
                 format_tb_tag("train_loss"),
@@ -476,7 +477,7 @@ class TensorBoardCallback(Callback):
         recon_art = state.eval_artifacts.get("recon_grid")
         if recon_art is not None and self._last_recon_epoch != recon_art["epoch"]:
             img_chw = np.transpose(recon_art["np_rgb"], (2, 0, 1))
-            self.writer.add_image("recon/val_10class", img_chw, global_step=int(recon_art["epoch"]))
+            self.writer.add_image("recon/val_10class", img_chw, global_step=step)
             self._last_recon_epoch = int(recon_art["epoch"])
 
         self.writer.flush()

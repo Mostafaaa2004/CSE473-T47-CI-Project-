@@ -177,3 +177,39 @@ def test_latent_scaler_train_only_fit_and_datamodule_guard():
     with pytest.raises(PermissionError, match="allow_test=True"):
         ldm_a.test_loader()
     assert len(ldm_a.test_loader(allow_test=True).dataset) == 10
+
+
+def test_preview_grid_splits_and_test_guard(tmp_path):
+    import matplotlib.pyplot as plt
+    import madgan as mg
+
+    npz_dict = _make_synthetic_npz_dict(seed=47)
+    dm = ImageNet10DataModule(npz_dict, batch_size=16, num_workers=0)
+
+    fig_train = dm.preview(split="train", show=False)
+    assert fig_train is not None
+    assert len(fig_train.axes) == 10
+    assert all(len(ax.images) == 1 for ax in fig_train.axes)
+    plt.close(fig_train)
+
+    save_out = tmp_path / "preview_val_2x.png"
+    fig_val = mg.preview(
+        dm,
+        split="val",
+        samples_per_class=2,
+        seed=47,
+        save_path=save_out,
+        show=False,
+    )
+    assert fig_val is not None
+    assert len(fig_val.axes) == 20
+    assert save_out.exists() and save_out.stat().st_size > 0
+    plt.close(fig_val)
+
+    with pytest.raises(PermissionError, match="allow_test=True"):
+        dm.preview(split="test", show=False)
+
+    fig_test = dm.preview(split="test", allow_test=True, show=False)
+    assert fig_test is not None
+    assert len(fig_test.axes) == 10
+    plt.close(fig_test)

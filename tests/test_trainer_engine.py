@@ -375,3 +375,42 @@ def test_multi_optimizer_manual_optimization_interrupt_and_resume(tmp_path: Path
     ).fit(m2, loaders)
     assert r2.status == "completed"
     assert [row["epoch"] for row in r2.history] == [1, 2, 3, 4]
+
+
+def test_tensorboard_callback_logs_by_global_step_and_records_epoch(tmp_path: Path):
+    dm = ImageNet10DataModule(_make_synthetic_npz_dict(), batch_size=8, seed=47, num_workers=0)
+    ae = _small_ae(latent_dim=16)
+
+    class _MockWriter:
+        def __init__(self) -> None:
+            self.scalars: list[tuple[str, float, int]] = []
+            self.images: list[tuple[str, tuple[int, ...], int]] = []
+
+        def add_scalar(self, tag: str, value: float, global_step: int) -> None:
+            self.scalars.append((tag, float(value), int(global_step)))
+
+        def add_image(self, tag: str, img_chw, global_step: int) -> None:
+            self.images.append((tag, tuple(img_chw.shape), int(global_step)))
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    writer = _MockWriter()
+    tb_cb = TensorBoardCallback(tmp_path / "tb_step", recon_every=1, writer=writer)
+    recon_cb = ReconGridArtifactCallback(recon_every=1, run_id="step_ae")
+
+    Trainer(
+        max_steps=5,
+        eval_every_steps=2,
+        callbacks=[recon_cb, tb_cb],
+        device="cpu",
+    ).fit(ae, dm)
+
+    val_steps = [step for tag, _val, step in writer.scalars if tag == "loss/val_mse"]
+    ep_logs = [(step, val) for tag, val, step in writer.scalars if tag == "progress/epoch"]
+    assert val_steps == [2, 4, 5]
+    assert ep_logs == [(2, 1.0), (4, 1.0), (5, 1.0)]
+    assert [step for _tag, _shape, step in writer.images] == [2]

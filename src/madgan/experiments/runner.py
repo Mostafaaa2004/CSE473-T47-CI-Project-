@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import csv
 import json
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from madgan.core.config import (
     resolve_run_id_with_overrides,
 )
 from madgan.core.io import atomic_write_file
+from madgan.core.display import DisplayTable
 from madgan.core.seed import set_seed
 from madgan.core.types import LatentOutput, RunResult
 from madgan.data.datamodule import ImageNet10DataModule
@@ -35,6 +37,7 @@ from madgan.engine.callbacks import (
 )
 from madgan.engine.callbacks.viz import (
     _collect_val_class_batch,
+    _is_notebook_environment,
     save_loss_curves_png,
     stitch_recon_grid,
 )
@@ -489,6 +492,50 @@ def run(
     return trainer.fit(model, data_obj)
 
 
+def _first_not_none(*vals: Any) -> Any:
+    for v in vals:
+        if v is not None:
+            return v
+    return None
+
+
+def _read_last_history_row(history_csv: Path) -> dict[str, Any]:
+    if not history_csv.exists():
+        return {}
+    int_keys = ("epoch", "global_step", "step")
+    metric_keys = ("val_mse", "val_clean_mse", "val_loss", "val_macro_f1", "val_top1_acc")
+    rows: list[dict[str, Any]] = []
+    try:
+        with history_csv.open("r", encoding="utf-8", newline="") as f:
+            for raw in csv.DictReader(f):
+                parsed: dict[str, Any] = {}
+                for k, v in raw.items():
+                    if k is None or v in ("", None):
+                        continue
+                    try:
+                        fv = float(v)
+                        parsed[k] = int(fv) if k in int_keys else fv
+                    except ValueError:
+                        parsed[k] = v
+                if parsed:
+                    rows.append(parsed)
+    except Exception:
+        return {}
+
+    if not rows:
+        return {}
+
+    last = dict(rows[-1])
+    for mk in metric_keys:
+        vals = [float(r[mk]) for r in rows if isinstance(r.get(mk), (int, float))]
+        if vals:
+            mode = metric_mode(mk)
+            last["_best_metric_name"] = mk
+            last["_best_metric_value"] = max(vals) if mode == "max" else min(vals)
+            break
+    return last
+
+
 def _summarize_artifact_dir(run_dir: Path) -> dict[str, Any]:
     paths = get_run_paths(run_dir)
     info: dict[str, Any] = {
@@ -497,6 +544,7 @@ def _summarize_artifact_dir(run_dir: Path) -> dict[str, Any]:
         "has_done_json": paths["done_json"].exists(),
         "run_dir": str(run_dir),
     }
+    hist_last = _read_last_history_row(paths["history_csv"])
     if paths["done_json"].exists():
         done = json.loads(paths["done_json"].read_text(encoding="utf-8"))
         info.update(
@@ -504,31 +552,61 @@ def _summarize_artifact_dir(run_dir: Path) -> dict[str, Any]:
                 "status": "completed",
                 "model_type": done.get("model_type"),
                 "split_regime": done.get("split_regime", "100pct"),
-                "epoch": done.get("epochs_completed"),
-                "global_step": done.get("steps_completed"),
-                "best_metric_name": done.get("best_metric_name"),
-                "best_metric_value": done.get("best_metric_value"),
+                "epoch": _first_not_none(done.get("epochs_completed"), hist_last.get("epoch")),
+                "global_step": _first_not_none(
+                    done.get("steps_completed"),
+                    hist_last.get("global_step"),
+                    hist_last.get("step"),
+                ),
+                "best_metric_name": _first_not_none(
+                    done.get("best_metric_name"), hist_last.get("_best_metric_name")
+                ),
+                "best_metric_value": _first_not_none(
+                    done.get("best_metric_value"), hist_last.get("_best_metric_value")
+                ),
             }
         )
-    elif paths["last_pt"].exists():
-        try:
-            ckpt = load_checkpoint(paths["last_pt"], map_location="cpu")
-            ts = ckpt.get("train_state", {})
-            extra = ckpt.get("extra", {})
-            info.update(
-                {
-                    "status": "interrupted",
-                    "task": extra.get("task"),
-                    "model_type": extra.get("model_type") or ckpt.get("model_class"),
-                    "split_regime": extra.get("split_regime", "100pct"),
-                    "epoch": ts.get("epoch"),
-                    "global_step": ts.get("global_step"),
-                    "best_metric_name": ts.get("monitor_name"),
-                    "best_metric_value": ts.get("best_metric"),
-                }
-            )
-        except Exception:
-            info["status"] = "interrupted"
+    elif paths["last_pt"].exists() or paths["best_pt"].exists() or paths["history_csv"].exists():
+        info["status"] = "interrupted"
+        info["epoch"] = hist_last.get("epoch")
+        info["global_step"] = _first_not_none(hist_last.get("global_step"), hist_last.get("step"))
+        info["best_metric_name"] = hist_last.get("_best_metric_name")
+        info["best_metric_value"] = hist_last.get("_best_metric_value")
+
+        ckpt_file = paths["last_pt"] if paths["last_pt"].exists() else (
+            paths["best_pt"] if paths["best_pt"].exists() else None
+        )
+        if ckpt_file is not None:
+            try:
+                ckpt = load_checkpoint(ckpt_file, map_location="cpu")
+                ts = ckpt.get("train_state", {}) or {}
+                extra = ckpt.get("extra", {}) or {}
+                info.update(
+                    {
+                        "task": extra.get("task"),
+                        "model_type": extra.get("model_type") or ckpt.get("model_class"),
+                        "split_regime": extra.get("split_regime", "100pct"),
+                        "epoch": _first_not_none(
+                            ts.get("epoch"), ckpt.get("epoch"), hist_last.get("epoch")
+                        ),
+                        "global_step": _first_not_none(
+                            ts.get("global_step"),
+                            ckpt.get("global_step"),
+                            hist_last.get("global_step"),
+                            hist_last.get("step"),
+                        ),
+                        "best_metric_name": _first_not_none(
+                            ts.get("monitor_name"), hist_last.get("_best_metric_name")
+                        ),
+                        "best_metric_value": _first_not_none(
+                            ts.get("best_metric"),
+                            ckpt.get("best_val_mse"),
+                            hist_last.get("_best_metric_value"),
+                        ),
+                    }
+                )
+            except Exception:
+                pass
     return info
 
 
@@ -606,7 +684,12 @@ def status(
             if not cand.is_dir():
                 continue
             paths = get_run_paths(cand)
-            if not (paths["last_pt"].exists() or paths["best_pt"].exists() or paths["done_json"].exists()):
+            if not (
+                paths["last_pt"].exists()
+                or paths["best_pt"].exists()
+                or paths["done_json"].exists()
+                or paths["history_csv"].exists()
+            ):
                 continue
             rid = cand.name
             art = _summarize_artifact_dir(cand)
@@ -635,9 +718,29 @@ def status(
                     entry[key] = val
 
     rows = [by_id[k] for k in sorted(by_id.keys())]
+    table = DisplayTable(
+        rows,
+        columns=[
+            ("run_id", "Run ID"),
+            ("status", "Status"),
+            ("task", "Task"),
+            ("model_type", "Model"),
+            ("epoch", "Epoch"),
+            ("global_step", "Step"),
+            ("best_metric_name", "Metric"),
+            ("best_metric_value", "Best Value"),
+            ("has_done_json", "Done"),
+        ],
+        title="Run Status",
+    )
     if print_table:
-        print(format_status_table(rows))
-    return rows
+        if _is_notebook_environment():
+            from IPython.display import display
+
+            display(table)
+        else:
+            print(format_status_table(rows))
+    return table
 
 
 def _locate_run_dir(artifacts_dir: Path, run_id: str) -> Path:

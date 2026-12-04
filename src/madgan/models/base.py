@@ -12,6 +12,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+from madgan.core.display import DisplayTable, RichText
 from madgan.core.io import atomic_write_file
 from madgan.core.serialization import SerializableMixin, _import_class
 from madgan.core.types import LatentOutput, StepOutput
@@ -37,7 +38,7 @@ class MadGanModule(nn.Module, SerializableMixin):
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())
 
-    def summary(self, input_size: tuple[int, ...] | None = None) -> str:
+    def summary(self, input_size: tuple[int, ...] | None = None) -> RichText:
         """Return a readable architecture & parameter summary table."""
         shapes: dict[str, str] = {}
         hooks: list[Any] = []
@@ -77,24 +78,50 @@ class MadGanModule(nn.Module, SerializableMixin):
             + (f" {'Output':>18}" if input_size is not None else ""),
             "-" * 78,
         ]
+        rows: list[dict[str, Any]] = []
         for name, mod in self.named_children():
             total_p = sum(p.numel() for p in mod.parameters())
             train_p = sum(p.numel() for p in mod.parameters() if p.requires_grad)
             tr_label = "yes" if train_p == total_p and total_p > 0 else ("frozen" if train_p == 0 and total_p > 0 else "partial")
             row = f"{name:<30} {type(mod).__name__:<22} {total_p:>12,} {tr_label:>11}"
+            row_dict: dict[str, Any] = {
+                "module": name,
+                "type": type(mod).__name__,
+                "params": total_p,
+                "trainable": tr_label,
+            }
             if input_size is not None:
-                row += f" {shapes.get(name, '-'):>18}"
+                out_str = shapes.get(name, "-")
+                row += f" {out_str:>18}"
+                row_dict["output"] = out_str
             lines.append(row)
+            rows.append(row_dict)
 
         total_all = self.num_parameters(trainable_only=False)
         train_all = self.num_parameters(trainable_only=True)
+        footnote = f"Total params: {total_all:,} | Trainable: {train_all:,} | Non-trainable: {total_all - train_all:,}"
         lines.extend(
             [
                 "-" * 78,
-                f"Total params: {total_all:,} | Trainable: {train_all:,} | Non-trainable: {total_all - train_all:,}",
+                footnote,
             ]
         )
-        return "\n".join(lines)
+        cols: list[tuple[str, str]] = [
+            ("module", "Module"),
+            ("type", "Type"),
+            ("params", "Params"),
+            ("trainable", "Trainable"),
+        ]
+        if input_size is not None:
+            cols.append(("output", "Output"))
+        table = DisplayTable(
+            rows,
+            columns=cols,
+            title=f"{type(self).__name__} Summary",
+            footnote=footnote,
+            formatters={"params": lambda v: f"{int(v):,}"},
+        )
+        return RichText("\n".join(lines), html_obj=table)
 
     def save_checkpoint(
         self,
@@ -256,6 +283,35 @@ class BaseAutoencoder(MadGanModule, ABC):
             mu=enc_out.mu,
             logvar=enc_out.logvar,
             x_recon=x_recon,
+        )
+
+    def preview_reconstructions(
+        self,
+        data: Any,
+        *,
+        split: str = "val",
+        allow_test: bool = False,
+        seed: int | None = None,
+        class_names: Any = None,
+        device: str | torch.device = "auto",
+        figsize: tuple[float, float] | None = None,
+        save_path: str | Path | None = None,
+        show: bool = True,
+    ) -> Any:
+        """Display or save a 2-row comparison of Original vs. Reconstructed images."""
+        from madgan.data.viz import preview_reconstructions as _preview_reconstructions
+
+        return _preview_reconstructions(
+            self,
+            data,
+            split=split,
+            allow_test=allow_test,
+            seed=seed,
+            class_names=class_names,
+            device=device,
+            figsize=figsize,
+            save_path=save_path,
+            show=show,
         )
 
 
