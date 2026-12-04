@@ -1,0 +1,48 @@
+# Single source of truth for immutable project constants (CSE473 Team T47).
+# See docs/design_decisions.md for justification of every default.
+
+dataset:
+  classes:
+    - {label: 0, synset: "n01860187", name: "black swan"}
+    - {label: 1, synset: "n02110063", name: "malamute"}
+    - {label: 2, synset: "n02110185", name: "Siberian husky"}
+    - {label: 3, synset: "n02138441", name: "meerkat"}
+    - {label: 4, synset: "n02397096", name: "warthog"}
+    - {label: 5, synset: "n03492542", name: "hard disc"}
+    - {label: 6, synset: "n03595614", name: "jersey"}
+    - {label: 7, synset: "n03662601", name: "lifeboat"}
+    - {label: 8, synset: "n07248320", name: "book jacket"}
+    - {label: 9, synset: "n13037406", name: "gyromitra"}
+  image_size: 64
+  image_channels: 3
+  max_train_per_class: 1300
+  max_npz_size_mb: 200.0
+  npz_filename: "imagenet10_64x64.npz"
+  excluded_filenames: []
+
+splits:
+  split_seed: 47
+  val_fraction: 0.10
+  ten_percent_fraction: 0.10
+  base_train_seed: 47
+  ten_percent_seeds: [47, 147, 247]
+
+augmentation:
+  random_horizontal_flip_p: 0.5
+  random_crop_size: 64
+  random_crop_padding: 4
+  random_crop_padding_mode: "reflect"
+  color_jitter_brightness: 0.15
+  color_jitter_contrast: 0.15
+  color_jitter_saturation: 0.15
+
+protocol:
+  max_classifier_steps: 4000
+  max_trials_per_model: 8
+  eval_every_steps: 100
+  early_stopping_patience_evals: 7
+  early_stopping_min_delta: 1.0e-4
+  active_unit_var_threshold: 0.01
+
+paths:
+  default_colab_drive_root: "/content/drive/MyDrive/CSE473_T47_CI_Project"
