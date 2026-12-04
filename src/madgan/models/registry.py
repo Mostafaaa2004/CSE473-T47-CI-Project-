@@ -13,6 +13,7 @@ from madgan.models.classifiers import EncoderClassifier, ResNet18Classifier
 from madgan.models.decoder import ConvDecoder
 from madgan.models.encoder import ConvEncoder
 from madgan.models.probes import LinearProbe, MLPProbe
+from madgan.models.vae import ConvVAE
 
 
 def _defaults() -> tuple[int, int, int]:
@@ -51,6 +52,41 @@ def _build_conv_ae(**cfg: Any) -> ConvAE:
         decoder=decoder,
         latent_dim=latent_dim,
         noise_std=noise_std,
+    )
+
+
+@MODELS.register("conv_vae")
+def _build_conv_vae(**cfg: Any) -> ConvVAE:
+    default_ch, default_sz, _ = _defaults()
+    enc_channels = tuple(cfg.get("encoder_channels", (32, 64, 128, 256)))
+    dec_channels = tuple(cfg.get("decoder_channels", reversed(enc_channels)))
+    in_channels = int(cfg.get("in_channels", default_ch))
+    image_size = int(cfg.get("image_size", default_sz))
+    latent_dim = int(cfg.get("latent_dim", 128))
+    leaky_relu_slope = float(cfg.get("leaky_relu_slope", 0.2))
+    beta = float(cfg.get("beta", 1.0))
+    kl_warmup_epochs = int(cfg.get("kl_warmup_epochs", 0))
+    recon_type = str(cfg.get("recon_type", "mse"))
+
+    encoder = ConvEncoder(
+        in_channels=in_channels,
+        channels=enc_channels,
+        image_size=image_size,
+        negative_slope=leaky_relu_slope,
+    )
+    decoder = ConvDecoder(
+        latent_dim=latent_dim,
+        channels=dec_channels,
+        out_channels=in_channels,
+        image_size=image_size,
+    )
+    return ConvVAE(
+        encoder=encoder,
+        decoder=decoder,
+        latent_dim=latent_dim,
+        beta=beta,
+        kl_warmup_epochs=kl_warmup_epochs,
+        recon_type=recon_type,
     )
 
 

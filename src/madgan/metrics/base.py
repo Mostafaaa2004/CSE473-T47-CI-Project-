@@ -20,8 +20,14 @@ class MetricSpec:
 
 METRIC_SPECS: dict[str, MetricSpec] = {
     "train_loss": MetricSpec("train_loss", "Train Loss", ".6f", higher_is_better=False, tb_tag="loss/train"),
+    "train_recon_loss": MetricSpec("train_recon_loss", "Train Recon Loss", ".2f", higher_is_better=False, tb_tag="loss/train_recon"),
+    "train_kl": MetricSpec("train_kl", "Train KL", ".2f", higher_is_better=False, tb_tag="loss/train_kl"),
+    "effective_beta": MetricSpec("effective_beta", "Effective Beta", ".3f", higher_is_better=True, tb_tag="train/beta"),
     "val_loss": MetricSpec("val_loss", "VAL Loss", ".6f", higher_is_better=False, tb_tag="loss/val"),
     "val_mse": MetricSpec("val_mse", "VAL MSE", ".6f", higher_is_better=False, tb_tag="loss/val_mse"),
+    "val_recon_loss": MetricSpec("val_recon_loss", "VAL Recon Loss", ".2f", higher_is_better=False, tb_tag="loss/val_recon"),
+    "val_kl": MetricSpec("val_kl", "VAL KL", ".2f", higher_is_better=False, tb_tag="loss/val_kl"),
+    "val_neg_elbo_beta1": MetricSpec("val_neg_elbo_beta1", "VAL -ELBO (b=1)", ".2f", higher_is_better=False, tb_tag="loss/val_neg_elbo_beta1"),
     "best_val_mse": MetricSpec("best_val_mse", "Best VAL MSE", ".6f", higher_is_better=False, tb_tag="loss/best_val_mse"),
     "val_top1_acc": MetricSpec("val_top1_acc", "VAL Top-1", ".4f", higher_is_better=True, tb_tag="val/top1_acc"),
     "val_macro_f1": MetricSpec("val_macro_f1", "VAL Macro-F1", ".4f", higher_is_better=True, tb_tag="val/macro_f1"),
