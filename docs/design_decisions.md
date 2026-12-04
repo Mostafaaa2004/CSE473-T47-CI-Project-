@@ -1,6 +1,6 @@
 # Architecture & Protocol Design Decisions (CSE473 Team T47)
 
-This document justifies every architectural hyperparameter, preprocessing constant, and training protocol default configured in `configs/base.yaml`, `configs/m1_*.yaml`, and `src/models/`.
+This document justifies every architectural hyperparameter, preprocessing constant, and training protocol default configured in `configs/base.yaml`, `configs/m1_*.yaml`, and `src/madgan/`.
 
 ---
 
@@ -19,7 +19,7 @@ This document justifies every architectural hyperparameter, preprocessing consta
 
 ---
 
-## 2. Convolutional Autoencoder (`src/models/`)
+## 2. Convolutional Autoencoder (`src/madgan/models/`)
 
 ### 2.1 Encoder Backbone (`ConvDownBlock` & `ConvEncoder`)
 
@@ -38,7 +38,7 @@ This document justifies every architectural hyperparameter, preprocessing consta
 - **`ReLU` in decoder hidden blocks:** Standard asymmetric pairing with `LeakyReLU(0.2)` in the encoder (matches DCGAN generator conventions).
 - **Final `ConvTranspose2d(32, 3, k=4, s=2, p=1, bias=True) -> Sigmoid()`:** Outputs valid RGB intensities in `[0.0, 1.0]` directly compatible with per-pixel `MSE` loss. `bias=True` is retained on the final layer because there is no `BatchNorm2d` after it.
 
-### 2.3 Autoencoder Sweep & Losses (`src/losses/reconstruction.py`)
+### 2.3 Autoencoder Sweep & Losses (`src/madgan/losses/reconstruction.py`)
 
 - **Per-pixel MSE (`MSELoss(reduction="mean")`) on `[0, 1]`:** Corresponds to a factorized Gaussian likelihood $\mathcal{N}(\hat{x}, \sigma^2 I)$ with constant $\sigma^2$, keeps loss magnitude invariant to batch size and image resolution, and aligns directly with Table 2.3's per-pixel MSE metric.
 - **Latent dimensions `{32, 128, 512}`:** Tests under-complete (`32`, ~384× compression from 12,288 values), balanced (`128`, 96× compression), and high-capacity (`512`, 24× compression) bottlenecks under identical optimizer (`Adam`, `lr=1e-3`), batch size (`128`), and epoch budget (`40`).
@@ -48,12 +48,13 @@ This document justifies every architectural hyperparameter, preprocessing consta
 
 ---
 
-## 3. Downstream Classifiers & Probes (`src/models/classifiers.py`, `src/models/probes.py`)
+## 3. Downstream Classifiers & Probes (`src/madgan/models/classifiers.py`, `src/madgan/models/probes.py`)
 
-- **Frozen Probes (`LinearProbe`, `MLPProbe`):**
-  - Extract deterministic representations via `ae.extract_features(x)` (`z` for `ConvAE`, `mu` for `ConvVAE`) on **un-augmented** images once, and standardize features using **TRAIN-only** `(mean, std)` to prevent VAL/TEST leakage and stabilize `AdamW` optimization.
+- **Frozen Probes (`LinearProbe`, `MLPProbe`, `StandardizedProbe`):**
+  - Extract deterministic representations via `ae.extract_features(x)` (`z` for `ConvAE`, `mu` for `ConvVAE`) on **un-augmented** images once, fit `LatentScaler` strictly on **TRAIN** `(mean, std)` to prevent VAL/TEST leakage, and embed those stats as persistent buffers in `StandardizedProbe` so checkpoints remain portable without external `.npz` files.
   - `MLPProbe` uses 1 hidden layer (`Linear -> ReLU -> Dropout -> Linear`) per the project brief (p. 3).
-- **DRY Configurable `EncoderClassifier` (`head_type: "gap" | "flatten" | "latent"`):**
+- **DRY Configurable `EncoderClassifier` (`head_type: "gap" | "flatten" | "latent"`, `freeze_encoder: false`):**
+  - Deep-copies `encoder` by default (`share_encoder=False`) so downstream fine-tuning never mutates a shared pretrained AE encoder.
   - **`gap` (default):** `AdaptiveAvgPool2d(1) -> Flatten -> Dropout(p) -> Linear(256, 10)` on `encoder.forward_features(x)` (`[B, 256, 4, 4]`). Adds only **2,570 head parameters**, prevents spatial overfitting at 10% labels (~1,170 images), avoids applying a destructive `ReLU` to unconstrained `z` (which zeroes ~50% of pretrained bottleneck features at step 0), and decouples the Random-Init Baseline from Part A's `latent_dim`.
   - **`flatten`:** `Dropout(p) -> Linear(4096, 10)` on `encoder(x)` (`[B, 4096]`), supporting direct ablation against `gap` via a single YAML line.
   - **`latent`:** `fc_z(4096 -> latent_dim) -> [optional ReLU] -> Dropout(p) -> Linear(latent_dim, 10)` (with `latent_activation: false` by default so unconstrained `z` is preserved), enabling controlled comparison with bottleneck-coupled fine-tuning.
@@ -66,5 +67,5 @@ This document justifies every architectural hyperparameter, preprocessing consta
 
 - **`max_classifier_steps=4000`:** Ensures every image classifier receives the exact same maximum gradient update budget regardless of whether `TRAIN` has 11,700 images (100%) or 1,170 images (10%).
 - **`eval_every_steps=100`, `early_stopping_patience_evals=7`, `min_delta=1e-4`:** Evaluating and ticking early stopping on **fixed step intervals** (every 100 steps; 700-step patience window) rather than epochs ensures identical stopping behavior at 100% (~92 steps/epoch) and 10% (~10 steps/epoch) labels.
-- **`max_trials_per_model=8` & zero TEST leakage:** Trial configs are capped at `<= 8` and validated by `src/utils/config.py`. Tuning selects the winner strictly by `val_macro_f1` (tie-breaking on `-val_loss`); `TEST` is evaluated **once** on the final selected checkpoint via `src/evaluate.py`.
+- **`max_trials_per_model=8` & zero TEST leakage:** Trial configs are capped at `<= 8` (unless `enforce_trial_cap=False` is explicitly passed for custom studies) and validated by `src/madgan/core/config.py`. Tuning and reporting (`src/madgan/experiments/report.py`) select winners strictly by `val_macro_f1` (tie-breaking on `-val_loss`); `TEST` is evaluated **once** on the final selected checkpoint via `src/madgan/experiments/evaluate.py` (`madgan eval`).
 - **Pairwise 10%-label verdict rule:** A difference between two models at 10% labels is treated as real only when $|\mu_A - \mu_B| > \max(\sigma_A, \sigma_B)$ across the 3 seeds (`[47, 147, 247]`).
