@@ -209,20 +209,29 @@ class DisplayTable(list):
         return pd.DataFrame.from_records(records)
 
 
-class RichText(str):
-    """A ``str`` subclass that renders an attached rich HTML object in notebooks."""
+class RichText:
+    """Wrapper around ASCII text that renders an attached HTML object in notebooks."""
 
-    _html_obj: Any
+    def __init__(self, text: str, *, html_obj: Any = None) -> None:
+        self.text = str(text)
+        self._html_obj = html_obj
 
-    def __new__(cls, text: str, *, html_obj: Any = None) -> RichText:
-        obj = super().__new__(cls, text)
-        obj._html_obj = html_obj
-        return obj
+    def __str__(self) -> str:
+        return self.text
+
+    def __repr__(self) -> str:
+        return self.text
+
+    def __contains__(self, item: str) -> bool:
+        return item in self.text
+
+    def __len__(self) -> int:
+        return len(self.text)
 
     def _repr_html_(self) -> str:
         if self._html_obj is not None and hasattr(self._html_obj, "_repr_html_"):
             return str(self._html_obj._repr_html_())
-        return f"<pre>{html.escape(str(self))}</pre>"
+        return f"<pre>{html.escape(self.text)}</pre>"
 
 
 __all__ = ["DisplayTable", "RichText"]

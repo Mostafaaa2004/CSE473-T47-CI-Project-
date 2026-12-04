@@ -193,10 +193,11 @@ def test_model_summary_and_datamodule_describe_html(tmp_path: Path) -> None:
         latent_dim=128,
     )
     summary = ae.summary(input_size=(3, 64, 64))
-    assert isinstance(summary, str)
     assert isinstance(summary, RichText)
+    assert not isinstance(summary, str)
     assert "ConvAE Summary" in summary
     assert "Total params:" in summary
+    assert "Total params:" in str(summary)
     html_out = summary._repr_html_()
     assert "<table" in html_out
     assert "encoder" in html_out

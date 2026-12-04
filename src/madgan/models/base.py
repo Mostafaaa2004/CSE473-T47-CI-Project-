@@ -38,7 +38,7 @@ class MadGanModule(nn.Module, SerializableMixin):
             return sum(p.numel() for p in self.parameters() if p.requires_grad)
         return sum(p.numel() for p in self.parameters())
 
-    def summary(self, input_size: tuple[int, ...] | None = None) -> str:
+    def summary(self, input_size: tuple[int, ...] | None = None) -> RichText:
         """Return a readable architecture & parameter summary table."""
         shapes: dict[str, str] = {}
         hooks: list[Any] = []
